@@ -51,12 +51,18 @@ SetWinDelay(-1)
 OnError(Crash)
 OnExit(Cleanup)
 
+CloseOlderCopies()
 StartGdip()
 global Notch := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x08080000", "Notchkin")
 Notch.Show("NoActivate x0 y0 w1 h1")
 MakeCanvas()
 
 global STARTUP_LINK := A_Startup "\Notchkin.lnk"
+global OLD_STARTUP_LINK := A_Startup "\Claude Notch.lnk"       ; from before the rename
+if (FileExist(OLD_STARTUP_LINK) || FileExist(STARTUP_LINK)) {
+    try FileDelete(OLD_STARTUP_LINK)
+    try MakeStartupLink()                                      ; point it at this copy
+}
 
 OnMessage(0x201, OnClick)                           ; left button
 OnMessage(0x205, (w, l, m, hwnd) => hwnd = Notch.Hwnd ? ShowMenu() : "")
@@ -74,6 +80,24 @@ if !Load("welcomed", 0) {
     ShowTips()
 }
 Pace(15)
+
+; Two notches would fight over the same window and shortcut, so ask any other copy
+; to quit first, whatever its file is called. Quitting restores its window.
+CloseOlderCopies() {
+    before := A_DetectHiddenWindows
+    DetectHiddenWindows(true)
+    for id in WinGetList("ahk_class AutoHotkey") {
+        try {
+            if (id = A_ScriptHwnd || !(WinGetTitle(id) ~= "i)\\(claude-notch|notchkin)[^\\]*\.(ahk|exe)"))
+                continue
+            pid := WinGetPID(id)
+            PostMessage(0x111, 65405, 0, , id)              ; the script's own Exit command
+            if ProcessWaitClose(pid, 3)
+                ProcessClose(pid)
+        }
+    }
+    DetectHiddenWindows(before)
+}
 
 ; ==================== Opening and closing ====================
 
@@ -355,7 +379,12 @@ ParseShortcut(text) {
 ToggleStartup() {
     if FileExist(STARTUP_LINK)
         FileDelete(STARTUP_LINK)
-    else if A_IsCompiled
+    else
+        MakeStartupLink()
+}
+
+MakeStartupLink() {
+    if A_IsCompiled
         FileCreateShortcut(A_ScriptFullPath, STARTUP_LINK, A_ScriptDir)
     else
         FileCreateShortcut(A_AhkPath, STARTUP_LINK, A_ScriptDir, '"' A_ScriptFullPath '"')

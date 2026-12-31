@@ -118,9 +118,20 @@ Check("and it hides again", !Shown(NOTCH))
 full.Destroy(), WinActivate(other.Hwnd), Sleep(1000)
 Check("returns after full screen", Shown(NOTCH))
 
-for id in WinGetList("ahk_class AutoHotkey")
-    if InStr(WinGetTitle(id), "notchkin.ahk")
-        PostMessage(0x111, 65405, 0, , id)
+; Starting another copy under a different name must replace the first one.
+Copies() {
+    found := []
+    for id in WinGetList("ahk_class AutoHotkey")
+        if (WinGetTitle(id) ~= "i)\\(claude-notch|notchkin)[^\\]*\.ahk")
+            found.Push(id)
+    return found
+}
+FileCopy(A_ScriptDir "\notchkin.ahk", A_ScriptDir "\claude-notch (1).ahk", true)
+Run('"' A_AhkPath '" "' A_ScriptDir '\claude-notch (1).ahk"'), Sleep(3500)
+Check("a second copy replaces the first", Copies().Length = 1 && InStr(WinGetTitle(Copies()[1]), "(1)"))
+
+for id in Copies()
+    PostMessage(0x111, 65405, 0, , id)
 Sleep(1200)
 WinGetPos(&x, &y, &w, &h, STANDIN)
 Check("quitting restores the window", Shown(STANDIN) && x = 60 && y = 200 && w = 600 && h = 400 && !(WinGetExStyle(STANDIN) & 8))
