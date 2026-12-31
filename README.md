@@ -2,7 +2,7 @@
 
 **An animated notch for Windows that holds a real app.**
 
-![The notch expanding on hover, then unfolding into an app window](docs/demo.gif)
+![Opening the notch, resizing it by a corner and changing its colour in settings](docs/demo.gif)
 
 Notchkin sits at the top of your screen as a small pill with a character called Pip. Click it and your
 actual app window unfolds out of it. It starts with Claude Desktop, and you can pick any other
@@ -28,11 +28,22 @@ It's the same program, and you can read all of it first.
 | Drag a file onto the notch and hold | Open the app so you can drop the file in |
 | Click another app | Close it (use the pin to keep it open) |
 | Rest the mouse at the top centre of the screen | Bring the notch back when it's hidden |
-| Right-click the notch | Change the app, size, colour, shortcut and everything else |
+| Drag the bottom, a side or a corner | Resize the app, with the size shown as you drag |
+| Double-click the header | Stretch to full height, or go back |
+| Click the sliders icon, or right-click > **Settings** | Change everything below |
 
 The notch slides away behind full-screen and maximized windows, takes on the app's background colour,
 keeps the app off the taskbar while it's inside, and returns you to your previous window when it closes.
 Quitting puts the app's window back where it was.
+
+## Settings
+
+- **Look:** any colour, notch size, left / centre / right position, animation speed, resting opacity,
+  blending into the app's colour, and the clock.
+- **Behaviour:** exact app size, what to hide behind, open on hover and its delay, closing when you click
+  away, returning to your last window, following the mouse between monitors, naps, and starting with Windows.
+- **Shortcuts:** click one and press the keys you want.
+- **App:** choose which open app lives in the notch. Each app remembers its own size.
 
 ## Good to know
 

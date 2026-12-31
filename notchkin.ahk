@@ -16,10 +16,17 @@ global O := {
     colour: Integer(Load("colour", 0x7C8CF8)),
     openOnHover: Integer(Load("openOnHover", 0)),
     autoClose: Integer(Load("autoClose", 1)),    ; close when another app is clicked
-    hideOnMaximized: Integer(Load("hideOnMaximized", 1)),
+    hideBehind: Load("hideBehind", "max"),       ; never, full (screen) or max (imized too)
+    hoverDelay: Integer(Load("hoverDelay", 35)), ; hundredths of a second
+    returnFocus: Integer(Load("returnFocus", 1)),
+    place: Integer(Load("place", 0)),            ; -1 left, 0 centre, 1 right
+    scale: Integer(Load("scale", 100)),          ; size of the notch itself, in percent
+    speed: Integer(Load("speed", 1)),            ; 0 relaxed, 1 normal, 2 snappy
+    opacity: Integer(Load("opacity", 100)),      ; of the resting pill, in percent
+    showClock: Integer(Load("showClock", 1)),
     matchApp: Integer(Load("matchApp", 1)),      ; blend into the app's background colour
     clock24: Integer(Load("clock24", 0)),
-    sleepAfter: Integer(Load("sleepAfter", 90))  ; seconds until the character naps
+    naps: Integer(Load("naps", 1))               ; Pip falls asleep when ignored
 }
 
 ; The app that lives in the notch.
@@ -29,8 +36,10 @@ global App := {
     launch: Load("launch", CLAUDE_APP.launch), cls: Load("cls", CLAUDE_APP.cls)
 }
 
-global EAR := 10, HEADER := 42, FRAME := 8      ; layout, before screen scaling
-global DPI := A_ScreenDPI / 96
+global EAR := 10, HEADER := 42, FRAME := 8, FOOT := 18      ; layout, before screen scaling
+global PANEL := 470, ROW := 37                              ; settings panel
+global BASE := A_ScreenDPI / 96                             ; app sizes use the screen's scaling
+global DPI := BASE * O.scale / 100                          ; the notch adds its own size setting
 
 ; Everything that changes while running lives here.
 global S := {phase: "pill", since: 0, last: 0, t: 0.0
@@ -44,7 +53,11 @@ global S := {phase: "pill", since: 0, last: 0, t: 0.0
     , tint: [0.0, 0.0, 0.0], tintTo: [0, 0, 0], sampleAt: 0
     , curX: 0.0, curY: 0.0, movedAt: 0.0, rest: false
     , full: false, tuck: false, tuckY: 0.0, topSince: 0.0, peekUntil: 0.0
-    , tips: [], previous: 0, paste: "", dragSince: 0.0, monitor: 0, otherSince: 0.0, area: 0, areaAt: 0.0, gentle: false, known: 0}
+    , tips: [], previous: 0, paste: "", dragSince: 0.0, monitor: 0, otherSince: 0.0, area: 0, areaAt: 0.0, gentle: false, known: 0
+    , sizing: 0, next: "", tab: 1, hits: [], slider: 0, knobs: Map(), aSet: 0.0, fade: 1.0
+    , apps: [], recording: "", hook: 0, resetArmed: 0.0, wasDown: false}
+global TABS := ["Look", "Behaviour", "Shortcuts", "App"]
+global U := {hits: [], x: 0, y: 0, a: 0, mx: 0, my: 0, live: false}      ; layout of the settings panel being drawn
 global G := {bmp: 0, gfx: 0, dc: 0, dib: 0, fonts: Map()}
 
 SetWinDelay(-1)
@@ -65,6 +78,9 @@ if (FileExist(OLD_STARTUP_LINK) || FileExist(STARTUP_LINK)) {
 }
 
 OnMessage(0x201, OnClick)                           ; left button
+OnMessage(0x203, OnClick)                           ; fast second click
+OnMessage(0x20, OnSetCursor)
+OnMessage(0x21, (w, l, m, hwnd) => hwnd = Notch.Hwnd ? 3 : "")   ; clicking the notch must not take focus
 OnMessage(0x205, (w, l, m, hwnd) => hwnd = Notch.Hwnd ? ShowMenu() : "")
 OnMessage(0x7E, (*) => SetTimer(MakeCanvas, -500))  ; screen resolution changed
 try {
@@ -105,6 +121,7 @@ Toggle() {
     switch S.phase {
         case "pill", "closing": Open()
         case "open", "opening": Close()
+        case "settings": Open()
     }
 }
 
@@ -150,8 +167,8 @@ BeginOpening() {
         }
         DllCall("ShowWindow", "Ptr", id, "Int", 0)
         if !S.cw {
-            S.cw := Round(Load(App.exe " width", 860) * DPI)
-            S.ch := Round(Load(App.exe " height", 680) * DPI)
+            S.cw := Round(Load(App.exe " width", 860) * BASE)
+            S.ch := Round(Load(App.exe " height", 680) * BASE)
         }
         PlaceApp()
     } catch {
@@ -171,16 +188,16 @@ BeginOpening() {
 ; inset is the invisible border Windows adds around it.
 PlaceApp() {
     M := Area()
-    maxW := M.w - 2 * Px(FRAME + EAR), maxH := M.workH - Px(HEADER + FRAME)
+    maxW := M.w - 2 * Px(FRAME + EAR), maxH := M.workH - Px(HEADER + FOOT)
     S.cw := Min(S.cw, maxW), S.ch := Min(S.ch, maxH)
     i := S.inset
-    x := M.x + (M.w - S.cw) // 2, y := M.y + Px(HEADER)
+    x := AppX(S.cw), y := M.y + Px(HEADER)
     WinMove(x - i[1], y - i[2], S.cw + i[1] + i[3], S.ch + i[2] + i[4], S.id)
     WinGetPos(, , &w, &h, S.id)          ; the app may enforce a minimum size
     w -= i[1] + i[3], h -= i[2] + i[4]
     if (w != S.cw || h != S.ch) {
         S.cw := w, S.ch := h
-        WinMove(M.x + (M.w - w) // 2 - i[1], y - i[2], , , S.id)
+        WinMove(AppX(w) - i[1], y - i[2], , , S.id)
     }
 }
 
@@ -220,10 +237,9 @@ HideApp() {
     if Exists(S.id) {
         hadFocus := WinActive(S.id)
         DllCall("ShowWindow", "Ptr", S.id, "Int", 0)
-        if hadFocus                              ; separate thread, so a slow window can't stall the animation
+        if (hadFocus && O.returnFocus)           ; separate thread, so a slow window can't stall the animation
             SetTimer(ReturnFocus.Bind(S.previous), -1)
-        Save(App.exe " width", Round(S.cw / DPI))
-        Save(App.exe " height", Round(S.ch / DPI))
+        SaveSize()
     } else {
         S.id := 0
     }
@@ -254,56 +270,44 @@ Save(key, value) {
 OnShortcut(*) => Toggle()
 
 ShowMenu() {
-    apps := Menu(), colours := Menu(), sizes := Menu(), m := Menu()
-    for size in [["Compact", 620, 520], ["Regular", 860, 680], ["Tall", 760, 900], ["Wide", 1200, 760]]
-        sizes.Add(size[1], PickSize.Bind(size[2], size[3]))
-    seen := Map(CLAUDE_APP.exe, true)
-    apps.Add("Claude", (*) => SwitchApp(CLAUDE_APP, 0))
-    for id in WinGetList() {
-        try {
-            exe := WinGetProcessName(id), title := WinGetTitle(id)
-            if (title = "" || seen.Has(StrLower(exe)) || exe = App.exe || !IsAppWindow(id))
-                continue
-            seen[StrLower(exe)] := true
-            name := StrTitle(RegExReplace(exe, "i)\.exe$"))
-            found := {exe: exe, name: name, launch: WinGetProcessPath(id), cls: ""}
-            apps.Add(name, SwitchApp.Bind(found, id))
-        }
+    apps := Menu(), m := Menu()
+    for item in ListApps() {
+        apps.Add(item.name, SwitchApp.Bind(item, item.id))
+        if (item.exe = App.exe)
+            apps.Check(item.name)
     }
-    if (App.exe != CLAUDE_APP.exe)
-        apps.Add(App.name, (*) => 0)
-    apps.Check(App.name)
-    for name, rgb in PALETTE {
-        colours.Add(name, PickColour.Bind(rgb))
-        if (rgb = O.colour)
-            colours.Check(name)
-    }
-
     m.Add("Open / close", (*) => Toggle())
+    m.Default := "Open / close"
     m.Add("Pin open", (*) => TogglePin())
     if S.pinned
         m.Check("Pin open")
-    m.Default := "Open / close"
     m.Add()
     m.Add("App in the notch", apps)
-    m.Add("Size", sizes)
-    m.Add("Colour", colours)
-    m.Add("Change shortcut (" KeyLabel() ")", (*) => ChangeShortcut())
-    m.Add()
-    for item in [["Open on hover", "openOnHover"], ["Close when I click away", "autoClose"]
-        , ["Hide behind maximized windows", "hideOnMaximized"], ["Blend into the app's colour", "matchApp"]
-        , ["24-hour clock", "clock24"], ["Follow my mouse between monitors", "followMouse"]] {
-        m.Add(item[1], FlipOption.Bind(item[2]))
-        if O.%item[2]%
-            m.Check(item[1])
-    }
-    m.Add("Start with Windows", (*) => ToggleStartup())
-    if FileExist(STARTUP_LINK)
-        m.Check("Start with Windows")
+    m.Add("Settings", (*) => OpenSettings())
     m.Add("Show tips", (*) => ShowTips())
     m.Add()
     m.Add("Quit and restore " App.name, (*) => ExitApp())
     m.Show()
+}
+
+; Claude, the current app, then every other app with an open window.
+ListApps() {
+    list := [{exe: CLAUDE_APP.exe, name: CLAUDE_APP.name, launch: CLAUDE_APP.launch, cls: CLAUDE_APP.cls, id: 0}]
+    seen := Map(CLAUDE_APP.exe, true)
+    if (App.exe != CLAUDE_APP.exe) {
+        list.Push({exe: App.exe, name: App.name, launch: App.launch, cls: App.cls, id: S.id})
+        seen[StrLower(App.exe)] := true
+    }
+    for id in WinGetList() {
+        try {
+            exe := WinGetProcessName(id)
+            if (WinGetTitle(id) = "" || seen.Has(StrLower(exe)) || !IsAppWindow(id))
+                continue
+            seen[StrLower(exe)] := true
+            list.Push({exe: exe, name: StrTitle(RegExReplace(exe, "i)\.exe$")), launch: WinGetProcessPath(id), cls: "", id: id})
+        }
+    }
+    return list
 }
 
 ; Normal app windows only: no tool windows, pop-ups owned by others, or parts of Windows.
@@ -324,16 +328,18 @@ SwitchApp(target, id, *) {
     Open()
 }
 
-PickSize(w, h, *) {
-    S.cw := Round(w * DPI), S.ch := Round(h * DPI)
-    Save(App.exe " width", w), Save(App.exe " height", h)
-    if (S.phase = "open")
-        PlaceApp()
+SaveSize() {
+    Save(App.exe " width", Round(S.cw / BASE))
+    Save(App.exe " height", Round(S.ch / BASE))
 }
 
-PickColour(rgb, *) {
-    O.colour := rgb
-    Save("colour", rgb)
+SetOption(key, value, *) {
+    global DPI
+    O.%key% := value
+    Save(key, value)
+    S.area := 0
+    if (key = "scale")
+        DPI := BASE * value / 100
 }
 
 FlipOption(key, *) {
@@ -342,38 +348,51 @@ FlipOption(key, *) {
     Save(key, O.%key%)
 }
 
-ChangeShortcut() {
-    box := InputBox("Type a shortcut, for example Ctrl+Shift+Space or Alt+C.", "Notchkin", "w340 h130", StrReplace(KeyLabel(), " ", "+"))
-    if (box.Result != "OK")
-        return
-    keys := ParseShortcut(box.Value)
-    try {
-        if !keys
-            throw ValueError("No modifier key")
-        Hotkey(keys, OnShortcut, "On")
-        if (keys != O.keys)
-            Hotkey(O.keys, "Off")
-        O.keys := keys
-        Save("keys", keys)
-        Say("Shortcut is now " KeyLabel())
-    } catch {
-        Say("That shortcut won't work")
-    }
+; Wait for the next key combination and use it as a shortcut. Escape cancels.
+RecordShortcut(which, *) {
+    if S.hook
+        S.hook.Stop()
+    try Hotkey(O.keys, "Off")
+    try Hotkey(O.askKeys, "Off")
+    S.recording := which
+    hook := InputHook("L0 T10")
+    hook.KeyOpt("{All}", "ES")
+    hook.KeyOpt("{LCtrl}{RCtrl}{LAlt}{RAlt}{LShift}{RShift}{LWin}{RWin}", "-E -S")
+    hook.OnEnd := Recorded
+    S.hook := hook
+    hook.Start()
 }
 
-; "Ctrl+Shift+Space" -> "^+Space". Needs at least one modifier and exactly one key.
-ParseShortcut(text) {
-    signs := Map("ctrl", "^", "control", "^", "shift", "+", "alt", "!", "win", "#")
-    mods := "", key := ""
-    for part in StrSplit(text, "+", " ") {
-        if signs.Has(StrLower(part))
-            mods .= signs[StrLower(part)]
-        else if key
-            return ""
-        else
-            key := part
+Recorded(hook) {
+    which := S.recording
+    S.recording := "", S.hook := 0
+    mods := ""
+    for sign in ["^", "+", "!", "#"]
+        if InStr(hook.EndMods, sign)
+            mods .= sign
+    keys := mods hook.EndKey
+    usable := hook.EndReason = "EndKey" && hook.EndKey != "Escape"
+        && (StrReplace(mods, "+") || hook.EndKey ~= "^F\d+$")          ; plain letters must keep typing
+        && keys != (which = "keys" ? O.askKeys : O.keys)
+    if usable {
+        try {
+            Hotkey(keys, which = "keys" ? OnShortcut : AskAboutSelection, "On")
+            O.%which% := keys
+            Save(which, keys)
+        }
     }
-    return mods && key ? mods key : ""
+    try Hotkey(O.keys, OnShortcut, "On")
+    try Hotkey(O.askKeys, AskAboutSelection, "On")
+}
+
+ResetSettings() {
+    if (S.t > S.resetArmed) {
+        S.resetArmed := S.t + 3
+        return
+    }
+    try IniDelete(SETTINGS, "Notchkin")
+    Save("welcomed", 1)
+    Reload()
 }
 
 ToggleStartup() {
@@ -413,14 +432,14 @@ Say(text, seconds := 4) {
 
 ShowTips() {
     S.tips := ["Hi, I'm Pip!", "Click me to open " App.name, "Or press " KeyLabel()
-        , "Drag a file onto me to drop it in", "Right-click me for settings"]
+        , "Drag my edges to resize", "Drop files on me, too", "Right-click me for settings"]
     if (S.phase = "open")
         Close()
 }
 
 ; Copy whatever is selected, open the app and paste it in, ready to send.
 AskAboutSelection(*) {
-    if (S.phase != "pill" && S.phase != "closing" || S.paste)
+    if (S.phase = "open" || S.phase = "opening" || S.phase = "covering" || S.paste)
         return
     saved := ClipboardAll()
     A_Clipboard := ""
@@ -450,17 +469,133 @@ PasteSelection() {
 OnClick(wParam, lParam, msg, hwnd) {
     if (hwnd != Notch.Hwnd)
         return
-    if (S.phase = "open") {
-        x := Cursor().x
-        if (Abs(x - (S.w / 2 - 24)) < 15)
-            Close()
-        else if (Abs(x - (S.w / 2 - 56)) < 15)
-            TogglePin()
-        else
-            S.happyUntil := S.t + 1.2, S.spin += 360
-    } else {
-        Toggle()
+    c := Cursor()
+    if (S.phase = "settings") {
+        if (hit := HitAt(c)) {
+            if hit.slide
+                S.slider := hit
+            hit.act.Call(c.x + S.w / 2)
+        }
+        return
     }
+    if (S.phase != "open") {
+        Toggle()
+        return
+    }
+    if (edge := EdgeAt(c)) {
+        DllCall("SetCapture", "Ptr", Notch.Hwnd)
+        S.sizing := {edge: edge, x: c.x, y: c.y, middle: Middle(S.w), w: S.cw, h: S.ch, heldAt: S.t}
+        return
+    }
+    switch HeaderButton(c) {
+        case "close": Close()
+        case "pin": TogglePin()
+        case "settings": OpenSettings()
+        default:
+            if (msg = 0x203)
+                ToggleTall()
+            else
+                S.happyUntil := S.t + 1.2, S.spin += 360
+    }
+}
+
+; Checked live: S.hover can be a moment old when a click arrives.
+Over(c) => !S.hidden && Abs(c.x) < S.w / 2 && c.y >= 0 && c.y < S.h
+
+HeaderButton(c) {
+    if !(Over(c) && c.y < HEADER)
+        return ""
+    for i, name in ["close", "pin", "settings"]
+        if (Abs(c.x - (S.w / 2 - 24 - 32 * (i - 1))) < 15)
+            return name
+    return ""
+}
+
+HitAt(c) {
+    x := c.x + S.w / 2
+    for hit in S.hits
+        if (x >= hit.x && x < hit.x + hit.w && c.y >= hit.y && c.y < hit.y + hit.h)
+            return hit
+    return 0
+}
+
+; Which edges the mouse is on: {x: -1, 0 or 1, y: 0 or 1}, or 0 for none.
+EdgeAt(c) {
+    if (S.phase != "open" || !Over(c) || c.y < HEADER)
+        return 0
+    bottom := c.y > S.h - FOOT
+    reach := bottom ? 40 : FRAME + 1             ; corners are generous
+    side := c.x < reach - S.w / 2 ? -1 : c.x > S.w / 2 - reach ? 1 : 0
+    if (O.place && side = O.place)               ; that side is fixed to the screen edge
+        side := 0
+    return side || bottom ? {x: side, y: bottom ? 1 : 0} : 0
+}
+
+OnSetCursor(wParam, lParam, msg, hwnd) {
+    if (hwnd != Notch.Hwnd)
+        return
+    c := Cursor(), edge := S.sizing ? S.sizing.edge : EdgeAt(c)
+    if edge
+        shape := !edge.y ? 32644 : !edge.x ? 32645 : edge.x > 0 ? 32642 : 32643
+    else if (S.phase = "settings" ? HitAt(c) : S.phase != "open" || HeaderButton(c))
+        shape := 32649
+    else
+        shape := 32512
+    DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", shape, "Ptr"))
+    return true
+}
+
+; Follow the mouse while an edge is held. Centred, so both sides move together.
+UpdateSizing(c) {
+    z := S.sizing
+    if GetKeyState("LButton", "P") {
+        z.heldAt := S.t
+    } else {
+        if (S.t - z.heldAt < 0.1)                ; the click can arrive before the button state does
+            return
+        S.sizing := 0
+        DllCall("ReleaseCapture")
+        SaveSize()
+        return
+    }
+    dx := c.x * DPI + Middle(S.w) - (z.x * DPI + z.middle)
+    dy := (c.y - z.y) * DPI
+    w := Max(Round(z.w + dx * z.edge.x * (O.place ? 1 : 2)), Round(360 * BASE))
+    h := Max(Round(z.h + dy * z.edge.y), Round(260 * BASE))
+    if (w = S.cw && h = S.ch)
+        return
+    S.cw := w, S.ch := h
+    PlaceApp()
+    S.w := S.cw / DPI + 2 * FRAME, S.h := S.ch / DPI + HEADER + FOOT, S.vw := 0.0, S.vh := 0.0
+}
+
+; Double-clicking the header stretches the app to full height, and back again.
+ToggleTall() {
+    full := Area().workH - Px(HEADER + FOOT)
+    if (S.ch < full - 2)
+        S.shortH := S.ch, S.ch := full
+    else
+        S.ch := S.HasProp("shortH") ? S.shortH : Round(680 * BASE)
+    PlaceApp()
+    SaveSize()
+    Pace(15)
+}
+
+OpenSettings() {
+    S.apps := ListApps()
+    if (S.phase = "open" || S.phase = "opening") {
+        S.next := "settings"
+        Close()
+    } else {
+        SetPhase("settings")
+    }
+}
+
+CloseSettings() {
+    if S.hook
+        S.hook.Stop()
+    S.slider := 0
+    SetPhase("pill")
 }
 
 ; ==================== Main loop ====================
@@ -491,7 +626,7 @@ Tick() {
 
 Watch() {
     c := Cursor()
-    S.hover := !S.hidden && Abs(c.x) < S.w / 2 && c.y >= 0 && c.y < S.h
+    S.hover := Over(c)
     if (S.hover && !S.wasHover && S.phase = "pill")
         S.vw += 260, S.lastFun := S.t, S.hoverSince := S.t
     S.wasHover := S.hover
@@ -505,7 +640,24 @@ Watch() {
         return
     }
 
+    down := DllCall("GetAsyncKeyState", "Int", 1, "Short") != 0      ; also catches clicks between two checks
+    if (S.phase = "settings") {
+        if S.slider
+            GetKeyState("LButton", "P") ? S.slider.act.Call(c.x + S.w / 2) : (S.slider := 0)
+        else if (down && !S.wasDown && !S.hover && S.t - S.since > 0.4)    ; clicked somewhere else
+            CloseSettings()
+        S.wasDown := down
+        return
+    }
+    S.wasDown := down
+
     if (S.phase = "open") {
+        if S.sizing {
+            UpdateSizing(c)
+            return
+        }
+        if (c.y > HEADER && S.hover && EdgeAt(c))   ; keep the edges above the app's own border
+            RaiseNotch()
         if !Visible(S.id) {                     ; closed with its own X button
             HideApp()
             S.cover := 1.0
@@ -514,9 +666,11 @@ Watch() {
         }
         FollowResize()
         SampleApp()
+        if (WinActive(Notch.Hwnd) && !down)     ; keep typing in the app after using the header
+            try WinActivate(S.id)
         active := ""
         try active := WinGetProcessName("A")
-        if (!O.autoClose || S.pinned || active = "" || active = App.exe || GetKeyState("LButton", "P"))
+        if (!O.autoClose || S.pinned || active = "" || active = App.exe || WinActive(Notch.Hwnd) || GetKeyState("LButton", "P"))
             S.awaySince := 0
         else if !S.awaySince
             S.awaySince := S.t
@@ -532,7 +686,7 @@ Watch() {
     if WatchDrag()
         return
     FollowMouse(c)
-    if (O.openOnHover && S.hover && S.t - S.hoverSince > 0.35) {
+    if (O.openOnHover && S.hover && S.t - S.hoverSince > O.hoverDelay / 100) {
         Open()
         return
     }
@@ -575,7 +729,7 @@ MovingWindow() {
 
 FollowMouse(c) {
     M := Area()
-    x := c.x * DPI + M.w / 2, y := c.y * DPI
+    x := c.x * DPI + Middle(S.w) - M.x, y := c.y * DPI
     if (!O.followMouse || (x >= 0 && x < M.w && y >= 0 && y < M.h)) {
         S.otherSince := 0.0
         return
@@ -632,7 +786,7 @@ FollowResize() {
         i := S.inset, M := Area()
         WinGetPos(&x, &y, &w, &h, S.id)
         w -= i[1] + i[3], h -= i[2] + i[4]
-        if (w != S.cw || h != S.ch || Abs(x + i[1] - (M.x + (M.w - S.cw) // 2)) > 1 || y + i[2] != M.y + Px(HEADER)) {
+        if (w != S.cw || h != S.ch || Abs(x + i[1] - AppX(S.cw)) > 1 || y + i[2] != M.y + Px(HEADER)) {
             S.cw := w, S.ch := h
             PlaceApp()
             Pace(15)
@@ -647,7 +801,7 @@ SampleApp() {
     S.sampleAt := S.t + 1
     M := Area()
     dc := DllCall("GetDC", "Ptr", 0, "Ptr")
-    c := DllCall("gdi32\GetPixel", "Ptr", dc, "Int", M.x + M.w // 2, "Int", M.y + Px(HEADER) + 4, "UInt")
+    c := DllCall("gdi32\GetPixel", "Ptr", dc, "Int", AppX(S.cw) + S.cw // 2, "Int", M.y + Px(HEADER) + 4, "UInt")
     DllCall("ReleaseDC", "Ptr", 0, "Ptr", dc)
     if (c != 0xFFFFFFFF)
         S.tintTo := S.known := [c & 255, (c >> 8) & 255, (c >> 16) & 255]
@@ -661,15 +815,21 @@ Animate(dt) {
 
     ; Where everything should be heading.
     if big
-        tw := S.cw / DPI + 2 * FRAME, th := S.ch / DPI + HEADER + FRAME
+        tw := S.cw / DPI + 2 * FRAME, th := S.ch / DPI + HEADER + FOOT
+    else if (p = "settings")
+        tw := PANEL, th := PanelHeight()
     else if card
         tw := 330, th := 84
     else if busy
         tw := 290, th := 44
     else
-        tw := 148, th := 34
+        tw := O.showClock ? 148 : 58, th := 34
 
     k := big ? 210 : 330, c := big ? 25 : 23
+    if (O.speed = 0)
+        k *= 0.5, c *= 0.78
+    else if (O.speed = 2)
+        k *= 2.2, c *= 1.6
     if S.gentle
         k := 900, c := 60                       ; quick, with no bounce
     Loop 3 {
@@ -703,7 +863,8 @@ Animate(dt) {
         if (S.cover >= 1) {
             S.cover := 1.0
             HideApp()
-            SetPhase("closing")
+            SetPhase(S.next || "closing")
+            S.next := ""
         }
     } else if (p = "closing" && S.w < 200 && S.h < 60) {
         SetPhase("pill")
@@ -721,15 +882,17 @@ Animate(dt) {
 
     ; Text layers fade in and out as the shape changes.
     settled := S.h > th - 14 && S.h < th + 14
-    S.aIdle := Ease(S.aIdle, !big && !card && !busy && settled, 14, dt)
-    S.aCard := Ease(S.aCard, (card || busy) && settled, 14, dt)
+    S.aIdle := Ease(S.aIdle, p != "settings" && !big && !card && !busy && settled, 14, dt)
+    S.aCard := Ease(S.aCard, (card || busy) && settled && p != "settings", 14, dt)
+    S.aSet := Ease(S.aSet, p = "settings" && S.h > th * 0.8, 14, dt)
+    S.fade := Ease(S.fade, p = "pill" && !S.hover && !busy ? O.opacity / 100 : 1, 8, dt)
     S.aOpen := Ease(S.aOpen, big && S.h > 120, 12, dt)
-    S.glow := Ease(S.glow, p = "launching" ? 0.75 + 0.25 * Sin(S.t * 6) : S.hover && !big ? 0.45 : 0, 4, dt)
+    S.glow := Ease(S.glow, p = "launching" ? 0.75 + 0.25 * Sin(S.t * 6) : S.hover && !big && p != "settings" ? 0.45 : 0, 4, dt)
 
     ; The character: where it sits, where it looks, how it spins.
-    S.mx := Ease(S.mx, card ? 44 : 22, 13, dt)
-    S.my := Ease(S.my, card ? 42 : busy ? 22 : big ? 21 : 17, 13, dt)
-    S.mr := Ease(S.mr, card ? 23 : busy || big ? 11 : 9, 13, dt)
+    S.mx := Ease(S.mx, card ? 44 : p = "pill" && !busy && !O.showClock ? tw / 2 : p = "settings" ? 30 : 22, 13, dt)
+    S.my := Ease(S.my, card ? 42 : busy ? 22 : big ? 21 : p = "settings" ? 28 : 17, 13, dt)
+    S.mr := Ease(S.mr, card ? 23 : p = "settings" ? 14 : busy || big ? 11 : 9, 13, dt)
     cur := Cursor()
     dx := cur.x - (S.mx - S.w / 2), dy := cur.y - S.my
     far := Max(Sqrt(dx * dx + dy * dy), 1)
@@ -745,15 +908,16 @@ Animate(dt) {
     if (S.t > S.blinkAt + 0.2)
         S.blinkAt := S.t + Random(1.8, 5.5)
 
-    ; Slow down when nothing is happening, to stay light on the CPU.
-    calm := (p = "pill" && !S.hover && !busy || p = "open") && Abs(S.vw) + Abs(S.vh) < 1
-        && Abs(tw - S.w) < 0.5 && Abs(S.spin - Round(S.spin / 360) * 360) < 1 && S.t > S.happyUntil
-        && S.t - S.since > 1 && !tinting && S.t < S.blinkAt
-        && Abs(S.tuckY - S.tuck) < 0.01
     if (Abs(cur.x - S.curX) + Abs(cur.y - S.curY) > 1)
         S.movedAt := S.t
     S.curX := cur.x, S.curY := cur.y
     still := S.t - S.movedAt > 0.5
+
+    ; Slow down when nothing is happening, to stay light on the CPU.
+    calm := (p = "pill" && !S.hover && !busy || p = "open" && !S.sizing || p = "settings" && !S.slider && still) && Abs(S.vw) + Abs(S.vh) < 1
+        && Abs(tw - S.w) < 0.5 && Abs(S.spin - Round(S.spin / 360) * 360) < 1 && S.t > S.happyUntil
+        && S.t - S.since > 1 && !tinting && S.t < S.blinkAt
+        && Abs(S.tuckY - S.tuck) < 0.01
     Pace(!calm ? 15 : !still ? 50 : 120)
     S.rest := calm && still && p = "open"      ; nothing moving: stop redrawing
 }
@@ -798,7 +962,7 @@ Draw() {
     }
 
     ; Contents
-    if (S.aIdle > 0.02)
+    if (S.aIdle > 0.02 && O.showClock)
         Text(FormatTime(, O.clock24 ? "HH:mm" : "h:mm tt"), x + 40, 0, S.w - 54, S.h, 12, Alpha(0xFFFFFF, S.aIdle * 0.85), 2)
     if (S.aCard > 0.02) {
         if (S.phase = "launching")
@@ -813,19 +977,27 @@ Draw() {
     if (S.aOpen > 0.02) {
         Text(App.name, x + 42, 0, 200, HEADER, 13, Alpha(ink, S.aOpen * 0.9), 0)
         DrawButtons(x + S.w, S.aOpen, ink)
+        ; Handle for resizing, with the size shown while dragging
+        edge := S.sizing ? S.sizing.edge : EdgeAt(Cursor())
+        wide := edge && edge.y ? 34 : 22
+        Line(x + S.w / 2 - wide, S.h - FOOT / 2, x + S.w / 2 + wide, S.h - FOOT / 2, 4, Alpha(edge ? O.colour : ink, S.aOpen * (edge ? 1 : 0.28)))
+        if S.sizing
+            Text(Round(S.cw / BASE) " × " Round(S.ch / BASE), x + S.w / 2 - 80, 0, 160, HEADER, 13, Alpha(ink, 0.9), 1)
     }
+    if (S.aSet > 0.02)
+        DrawSettings(x, S.aSet)
     DrawCharacter(x + S.mx, S.my, S.mr)
 
     pos := Buffer(8), size := Buffer(8), src := Buffer(8, 0)
-    NumPut("Int", M.x + (M.w - pw) // 2, "Int", M.y, pos)
+    NumPut("Int", Round(Middle(S.w) - pw / 2), "Int", M.y, pos)
     NumPut("Int", pw, "Int", ph, size)
     DllCall("UpdateLayeredWindow", "Ptr", Notch.Hwnd, "Ptr", 0, "Ptr", pos, "Ptr", size
-        , "Ptr", G.dc, "Ptr", src, "UInt", 0, "UInt*", 0x01FF0000, "UInt", 2)
+        , "Ptr", G.dc, "Ptr", src, "UInt", 0, "UInt*", 0x01000000 | Round(S.fade * 255) << 16, "UInt", 2)
 }
 
 ; Pip: a round-petalled little creature whose eyes follow the mouse.
 DrawCharacter(cx, cy, r) {
-    asleep := S.phase = "pill" && !S.hover && S.t - S.lastFun > O.sleepAfter
+    asleep := S.phase = "pill" && !S.hover && O.naps && S.t - S.lastFun > 90
     happy := S.t < S.happyUntil
     hop := happy ? -Abs(Sin(S.t * 9)) * r * 0.18 : 0
     breath := Sin(S.t * (asleep ? 1.4 : 2.4)) * 0.035
@@ -864,13 +1036,10 @@ DrawCharacter(cx, cy, r) {
 }
 
 DrawButtons(right, a, rgb) {
-    c := Cursor(), y := HEADER / 2
-    overClose := S.hover && c.y < HEADER && Abs(c.x - (S.w / 2 - 24)) < 15
-    overPin := S.hover && c.y < HEADER && Abs(c.x - (S.w / 2 - 56)) < 15
-    if overClose
-        Oval(right - 24, y, 13, 13, Alpha(rgb, a * 0.16))
-    if overPin
-        Oval(right - 56, y, 13, 13, Alpha(rgb, a * 0.16))
+    y := HEADER / 2, over := HeaderButton(Cursor())
+    overClose := over = "close", overPin := over = "pin"
+    if over
+        Oval(right - (overClose ? 24 : overPin ? 56 : 88), y, 13, 13, Alpha(rgb, a * 0.16))
     ; Close: a chevron pointing back up into the notch
     ink := Alpha(rgb, a * (overClose ? 1 : 0.65))
     Line(right - 29, y + 2.5, right - 24, y - 2.5, 1.8, ink)
@@ -879,6 +1048,209 @@ DrawButtons(right, a, rgb) {
     ink := S.pinned ? Alpha(O.colour, a) : Alpha(rgb, a * (overPin ? 1 : 0.65))
     Oval(right - 56, y - 2.5, 4, 4, ink)
     Line(right - 56, y, right - 56, y + 7, 1.8, ink)
+    ; Settings: two little sliders
+    ink := Alpha(rgb, a * (over = "settings" ? 1 : 0.65))
+    Line(right - 94, y - 3.5, right - 82, y - 3.5, 1.6, ink), Oval(right - 85, y - 3.5, 2.6, 2.6, ink)
+    Line(right - 94, y + 3.5, right - 82, y + 3.5, 1.6, ink), Oval(right - 91, y + 3.5, 2.6, 2.6, ink)
+}
+
+; ==================== Settings panel ====================
+; Drawn fresh every frame. Each control adds itself to U.hits. The finished list becomes
+; S.hits in one step, because a click can arrive halfway through a frame.
+
+PanelRows() => S.tab = 1 ? 9 : S.tab = 2 ? 10 : S.tab = 3 ? 3 : Min(Max(S.apps.Length, 1), 9)
+PanelHeight() => 104 + PanelRows() * ROW + 38
+
+DrawSettings(x, a) {
+    U.hits := [], U.x := x, U.a := a, U.y := 104, U.live := a > 0.6 && S.phase = "settings"
+    c := Cursor(), U.mx := c.x + S.w / 2, U.my := c.y
+    Text("Settings", x + 54, 12, 200, 32, 17, Alpha(0xFFFFFF, a), 0)
+    UiButton(PANEL - 78, 15, 58, 26, "Done", true, (*) => CloseSettings())
+    UiSegments(18, 56, PANEL - 36, 32, TABS, S.tab, PickTab)
+
+    switch S.tab {
+        case 1:
+            UiSwatches("Colour")
+            UiSlider("Any colour", 0, 359, Integer(Load("hue", 232)), "", PickHue)
+            UiChoice("Notch size", ["Small", "Normal", "Large", "Huge"], [85, 100, 120, 145], "scale")
+            UiChoice("Position", ["Left", "Centre", "Right"], [-1, 0, 1], "place")
+            UiChoice("Animations", ["Relaxed", "Normal", "Snappy"], [0, 1, 2], "speed")
+            UiSlider("Opacity when resting", 20, 100, O.opacity, "%", SetOption.Bind("opacity"))
+            UiToggle("Blend into the app's colour", "matchApp")
+            UiToggle("Show the clock", "showClock")
+            UiToggle("24-hour clock", "clock24")
+        case 2:
+            UiSlider("App width", 360, MaxAppSize().w, AppSize().w, " px", SetAppSize.Bind("w"))
+            UiSlider("App height", 260, MaxAppSize().h, AppSize().h, " px", SetAppSize.Bind("h"))
+            UiChoice("Hide behind", ["Nothing", "Full screen", "+ Maximized"], ["never", "full", "max"], "hideBehind", 282)
+            UiToggle("Open on hover", "openOnHover")
+            UiSlider("Hover delay", 10, 150, O.hoverDelay, " ms", SetOption.Bind("hoverDelay"), 10)
+            UiToggle("Close when I click away", "autoClose")
+            UiToggle("Go back to my last window on close", "returnFocus")
+            UiToggle("Follow my mouse between monitors", "followMouse")
+            UiToggle("Pip naps when it's quiet", "naps")
+            UiToggle("Start with Windows", "startup")
+        case 3:
+            UiRecorder("Open or close", "keys")
+            UiRecorder("Ask about selected text", "askKeys")
+            Text("Click a shortcut, then press the keys you want.", x + 22, U.y, PANEL - 44, ROW, 12, Alpha(0xFFFFFF, a * 0.5), 0)
+        case 4:
+            for item in S.apps {
+                if (A_Index > 9)
+                    break
+                UiApp(item)
+            }
+    }
+    armed := S.t < S.resetArmed
+    foot := PanelHeight() - 34
+    Text(armed ? "Click again to reset everything" : "Reset to defaults", x + 22, foot, 220, 24, 11, Alpha(armed ? 0xFF8A80 : 0xFFFFFF, a * (armed ? 1 : 0.45)), 0)
+    UiHit(18, foot, 200, 24, (*) => ResetSettings())
+    S.hits := U.hits
+}
+
+UiHit(x, y, w, h, act, slide := false) {
+    if U.live
+        U.hits.Push({x: x, y: y, w: w, h: h, act: act, slide: slide})
+    return U.live && U.mx >= x && U.mx < x + w && U.my >= y && U.my < y + h
+}
+
+UiLabel(label) {
+    Text(label, U.x + 22, U.y, 260, ROW, 13, Alpha(0xFFFFFF, U.a * 0.88), 0)
+    U.y += ROW
+    return U.y - ROW
+}
+
+Box(x, y, w, h, r, argb) {
+    path := RoundRect(U.x + x, y, w, h, r)
+    FillPath(path, argb)
+    Gp("DeletePath", "Ptr", path)
+}
+
+UiButton(x, y, w, h, label, strong, act) {
+    over := UiHit(x, y, w, h, act)
+    Box(x, y, w, h, h / 2, strong ? Alpha(O.colour, U.a * (over ? 1 : 0.85)) : Alpha(0xFFFFFF, U.a * (over ? 0.2 : 0.12)))
+    Text(label, U.x + x, y, w, h, 12, Alpha(strong ? 0x14121F : 0xFFFFFF, U.a), 1)
+}
+
+; A row of joined buttons. act receives the index of the one clicked.
+UiSegments(x, y, w, h, labels, current, act) {
+    Box(x, y, w, h, h / 2, Alpha(0xFFFFFF, U.a * 0.09))
+    each := w / labels.Length
+    key := x "," y
+    S.knobs[key] := S.knobs.Has(key) ? S.knobs[key] + (current - S.knobs[key]) * 0.35 : current
+    Box(x + (S.knobs[key] - 1) * each + 2, y + 2, each - 4, h - 4, h / 2 - 2, Alpha(O.colour, U.a * 0.9))
+    for i, label in labels {
+        over := UiHit(x + (i - 1) * each, y, each, h, ((n, *) => act(n)).Bind(i))
+        on := Abs(S.knobs[key] - i) < 0.5
+        Text(label, U.x + x + (i - 1) * each, y, each, h, 12, Alpha(on ? 0x14121F : 0xFFFFFF, U.a * (on || over ? 1 : 0.65)), 1)
+    }
+}
+
+UiChoice(label, labels, values, key, width := 250) {
+    y := UiLabel(label), current := 1
+    for i, value in values
+        if (value = O.%key%)
+            current := i
+    UiSegments(PANEL - 20 - width, y + 5, width, 27, labels, current, (i) => SetOption(key, values[i]))
+}
+
+UiToggle(label, key) {
+    y := UiLabel(label)
+    on := key = "startup" ? FileExist(STARTUP_LINK) != "" : O.%key%
+    S.knobs[key] := S.knobs.Has(key) ? S.knobs[key] + (on - S.knobs[key]) * 0.35 : on
+    q := S.knobs[key], x := PANEL - 62
+    UiHit(14, y, PANEL - 28, ROW, key = "startup" ? (*) => ToggleStartup() : FlipOption.Bind(key))
+    Box(x, y + 7, 42, 23, 11.5, Alpha(0xFFFFFF, U.a * 0.16))
+    Box(x, y + 7, 42, 23, 11.5, Alpha(O.colour, U.a * q))
+    Oval(U.x + x + 11.5 + 19 * q, y + 18.5, 8.5, 8.5, Alpha(0xFFFFFF, U.a))
+}
+
+; act receives the new value. step rounds it, and unit is shown after the number.
+UiSlider(label, low, high, value, unit, act, times := 1) {
+    y := UiLabel(label), w := 190, x := PANEL - 24 - w, mid := y + ROW / 2
+    q := Max(0, Min(1, (value - low) / (high - low)))
+    UiHit(x - 8, y, w + 16, ROW, (px) => act(Round(low + Max(0, Min(1, (px - x) / w)) * (high - low))), true)
+    if (unit = "") {
+        Loop 24                                     ; the colour slider shows its colours
+            Line(U.x + x + (A_Index - 1) * w / 24, mid, U.x + x + A_Index * w / 24, mid, 6, Alpha(HueColour((A_Index - 0.5) * 15), U.a))
+    } else {
+        Line(U.x + x, mid, U.x + x + w, mid, 5, Alpha(0xFFFFFF, U.a * 0.16))
+        Line(U.x + x, mid, U.x + x + w * q, mid, 5, Alpha(O.colour, U.a))
+        Text(value * times unit, U.x + x - 88, y, 72, ROW, 12, Alpha(0xFFFFFF, U.a * 0.6), 2)
+    }
+    Oval(U.x + x + w * q, mid, 8.5, 8.5, Alpha(0xFFFFFF, U.a))
+}
+
+UiSwatches(label) {
+    y := UiLabel(label) + ROW / 2, x := PANEL - 32 - 34 * (PALETTE.Count - 1)
+    for name, rgb in PALETTE {
+        over := UiHit(x - 15, y - 15, 30, 30, SetOption.Bind("colour", rgb))
+        if (rgb = O.colour)
+            Oval(U.x + x, y, 13, 13, Alpha(0xFFFFFF, U.a)), Oval(U.x + x, y, 11, 11, Alpha(0, U.a))
+        Oval(U.x + x, y, over ? 10 : 9, over ? 10 : 9, Alpha(rgb, U.a))
+        x += 34
+    }
+}
+
+UiRecorder(label, which) {
+    y := UiLabel(label), busy := S.recording = which
+    UiButton(PANEL - 190, y + 5, 170, 27, busy ? "Press keys (Esc cancels)" : KeyLabel(O.%which%), busy, RecordShortcut.Bind(which))
+}
+
+UiApp(item) {
+    y := U.y, on := item.exe = App.exe
+    over := UiHit(14, y, PANEL - 28, ROW - 3, (*) => PickApp(item))
+    if (on || over)
+        Box(14, y, PANEL - 28, ROW - 3, 10, Alpha(on ? O.colour : 0xFFFFFF, U.a * (on ? 0.28 : 0.1)))
+    Text(item.name, U.x + 28, y, 260, ROW - 3, 13, Alpha(0xFFFFFF, U.a), 0)
+    if on
+        Text("In the notch", U.x + PANEL - 150, y, 122, ROW - 3, 11, Alpha(0xFFFFFF, U.a * 0.6), 2)
+    U.y += ROW
+}
+
+PickTab(i) {
+    S.tab := i
+    if (i = 4)
+        S.apps := ListApps()
+    if S.hook
+        S.hook.Stop()
+}
+
+PickApp(item) {
+    if (item.exe = App.exe)
+        Open()
+    else
+        SwitchApp(item, item.id)
+}
+
+PickHue(hue) {
+    Save("hue", hue)
+    SetOption("colour", HueColour(hue))
+}
+
+HueColour(hue) {
+    rgb := 0
+    for shift in [0, 8, 4] {
+        k := Mod(shift + hue / 30, 12)
+        v := 0.69 - 0.27 * Max(-1, Min(k - 3, 9 - k, 1))
+        rgb := rgb << 8 | Round(v * 255)
+    }
+    return rgb
+}
+
+AppSize() => {w: S.cw ? Round(S.cw / BASE) : Integer(Load(App.exe " width", 860))
+    , h: S.ch ? Round(S.ch / BASE) : Integer(Load(App.exe " height", 680))}
+
+MaxAppSize() {
+    M := Area()
+    return {w: Round((M.w - 2 * Px(FRAME + EAR)) / BASE), h: Round((M.workH - Px(HEADER + FOOT)) / BASE)}
+}
+
+SetAppSize(side, value) {
+    size := AppSize()
+    size.%side% := value
+    S.cw := Round(size.w * BASE), S.ch := Round(size.h * BASE)
+    SaveSize()
 }
 
 NotchPath(x, w, h, r, e) {
@@ -1016,6 +1388,16 @@ Now() {
 }
 
 Px(n) => Round(n * DPI)
+AppX(width) => Round(Middle(width / DPI + 2 * FRAME) - width / 2)
+
+; Horizontal centre, on screen, of a notch this wide.
+Middle(width) {
+    M := Area()
+    if !O.place
+        return M.x + M.w / 2
+    offset := (width / 2 + EAR + 12) * DPI
+    return O.place < 0 ? M.x + offset : M.x + M.w - offset
+}
 Ease(value, target, speed, dt) => value + (target - value) * (1 - Exp(-speed * dt))
 Alpha(rgb, a) => (Round(Max(0, Min(1, a)) * 255) << 24) | rgb
 AppWindows() => "ahk_exe " App.exe (App.cls ? " ahk_class " App.cls : "")
@@ -1041,7 +1423,7 @@ Cursor() {
     pt := Buffer(8, 0)
     DllCall("GetCursorPos", "Ptr", pt)
     M := Area()
-    return {x: (NumGet(pt, 0, "Int") - M.x - M.w / 2) / DPI, y: (NumGet(pt, 4, "Int") - M.y) / DPI}
+    return {x: (NumGet(pt, 0, "Int") - Middle(S.w)) / DPI, y: (NumGet(pt, 4, "Int") - M.y) / DPI}
 }
 
 Greeting() {
@@ -1049,11 +1431,14 @@ Greeting() {
     return hour < 5 ? "Up late?" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"
 }
 
-KeyLabel() {
-    label := O.keys
-    for sign, name in Map("^", "Ctrl ", "!", "Alt ", "#", "Win ", "+", "Shift ")
-        label := StrReplace(label, sign, name)
-    return label
+; "^+Space" -> "Ctrl Shift Space"
+KeyLabel(keys := "") {
+    keys := keys || O.keys
+    RegExMatch(keys, "^([\^+!#]*)(.+)$", &m)
+    label := ""
+    for sign in StrSplit(m[1])
+        label .= Map("^", "Ctrl ", "!", "Alt ", "#", "Win ", "+", "Shift ")[sign]
+    return label (StrLen(m[2]) = 1 ? StrUpper(m[2]) : m[2])
 }
 
 ; The main window is the largest visible titled one; this skips small pop-ups.
@@ -1082,7 +1467,9 @@ IsFullScreen() {
             return false
         M := Area()
         WinGetPos(&x, &y, &w, &h, id)
-        if (O.hideOnMaximized && WinGetMinMax(id) = 1)
+        if (O.hideBehind = "never")
+            return false
+        if (WinGetMinMax(id) = 1 && O.hideBehind = "max")
             return x + w / 2 > M.x && x + w / 2 < M.x + M.w && y + h / 2 > M.y && y + h / 2 < M.y + M.h
         if (WinGetStyle(id) & 0xC00000) = 0xC00000
             return false
