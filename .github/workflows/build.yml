@@ -1,0 +1,39 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      AHK: https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.19/AutoHotkey_2.0.19.zip
+      AHK2EXE: https://github.com/AutoHotkey/Ahk2Exe/releases/download/Ahk2Exe1.1.37.02a2/Ahk2Exe1.1.37.02a2.zip
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get AutoHotkey
+        run: |
+          Invoke-WebRequest $env:AHK -OutFile ahk.zip
+          Invoke-WebRequest $env:AHK2EXE -OutFile ahk2exe.zip
+          Expand-Archive ahk.zip tools
+          Expand-Archive ahk2exe.zip tools\compiler
+      - name: Test
+        run: tests\run.ps1 "$pwd\tools\AutoHotkey64.exe"
+      - name: Compile
+        run: |
+          Start-Process tools\compiler\Ahk2Exe.exe "/in notchkin.ahk /out Notchkin.exe /base tools\AutoHotkey64.exe /silent verbose" -Wait
+          if (!(Test-Path Notchkin.exe)) { throw "Notchkin.exe was not built" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Notchkin
+          path: Notchkin.exe
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: gh release create $env:GITHUB_REF_NAME Notchkin.exe notchkin.ahk --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

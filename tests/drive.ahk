@@ -1,0 +1,128 @@
+; Drives a running Notchkin with real mouse and keyboard input and checks the result.
+; Writes results.txt next to this file; the last line is PASS or FAIL.
+#Requires AutoHotkey v2.0
+#NoTrayIcon
+CoordMode("Mouse", "Screen")
+DetectHiddenWindows(true)
+global failed := 0
+OnError((e, *) => (Log("ERROR " e.Message " (line " e.Line ")"), Log("FAIL"), ExitApp(1)))
+
+STANDIN := "Claude ahk_class Chrome_WidgetWin_1"
+NOTES := "Notes ahk_class NotesStandin"
+NOTCH := "Notchkin ahk_class AutoHotkeyGUI"
+mid := A_ScreenWidth // 2
+
+Log(s) => FileAppend(s "`n", A_ScriptDir "\results.txt")
+Shown(win) => DllCall("IsWindowVisible", "Ptr", WinExist(win)) != 0
+Check(name, ok) {
+    global failed
+    failed += !ok
+    if !ok {
+        WinGetPos(&x, &y, &w, &h, STANDIN), WinGetPos(&a, &b, &c, &d, NOTCH)
+        name .= "  [app " Shown(STANDIN) " " x "," y " " w "x" h " | notch " Shown(NOTCH) " " a "," b " " c "x" d "]"
+    }
+    Log((ok ? "ok    " : "FAILED ") name)
+}
+AppAt(w, h) {
+    WinGetPos(&x, , &aw, &ah, STANDIN)
+    return Shown(STANDIN) && Abs(aw - w) < 2 && Abs(ah - h) < 2 && Abs(x + aw / 2 - mid) < 2
+}
+NotchWidth() {
+    WinGetPos(, , &w, , NOTCH)
+    return w
+}
+
+; Click an item in whichever pop-up menu contains it.
+ClickItem(label) {
+    for win in WinGetList("ahk_class #32768") {
+        if !DllCall("IsWindowVisible", "Ptr", win)
+            continue
+        handle := SendMessage(0x1E1, 0, 0, , win)
+        Loop DllCall("GetMenuItemCount", "Ptr", handle) {
+            text := Buffer(400, 0), rc := Buffer(16, 0)
+            DllCall("GetMenuString", "Ptr", handle, "UInt", A_Index - 1, "Ptr", text, "Int", 199, "UInt", 0x400)
+            if (StrGet(text) != label)
+                continue
+            DllCall("GetMenuItemRect", "Ptr", 0, "Ptr", handle, "UInt", A_Index - 1, "Ptr", rc)
+            Click((NumGet(rc, 0, "Int") + NumGet(rc, 8, "Int")) // 2, (NumGet(rc, 4, "Int") + NumGet(rc, 12, "Int")) // 2)
+            Sleep(700)
+            return true
+        }
+    }
+    Log("       menu item not found: " label)
+    return false
+}
+
+MouseMove(100, A_ScreenHeight - 60)
+other := Gui(, "Other"), other.Show("x20 y" A_ScreenHeight - 200 " w200 h60")
+WinActivate(other.Hwnd)
+Sleep(2500)
+if Shown(STANDIN) && NotchWidth() > 400              ; the stand-in had focus at launch
+    WinActivate(other.Hwnd), Sleep(1500)
+Check("starts as a small pill", Shown(NOTCH) && NotchWidth() < 250)
+
+MouseMove(mid, 15), Sleep(1000)
+Check("hover shows the card", NotchWidth() > 300)
+Click(), Sleep(2000)
+Check("click opens the app", AppAt(700, 500))
+MouseMove(100, A_ScreenHeight - 60)
+WinMove(, , 620, 440, STANDIN), Sleep(1500)
+Check("notch refits after a resize", AppAt(620, 440))
+WinActivate(other.Hwnd), Sleep(1800)
+Check("clicking away closes it", !Shown(STANDIN) && NotchWidth() < 250)
+Send("^+{Space}"), Sleep(1800)
+Check("shortcut opens it at the remembered size", AppAt(620, 440))
+Send("^+{Space}"), Sleep(1500)
+Check("shortcut closes it", !Shown(STANDIN))
+Check("focus goes back to the previous app", WinActive(other.Hwnd))
+
+field := other.Add("Edit", "x5 y5 w180", "hello from the test")
+WinActivate(other.Hwnd), field.Focus(), Sleep(200)
+A_Clipboard := "keep me"
+Send("^a"), Sleep(100), Send("^!q"), Sleep(3200)
+Check("ask shortcut opens the app", Shown(STANDIN))
+Check("selected text is pasted", FileExist(A_ScriptDir "\pasted.txt") && FileRead(A_ScriptDir "\pasted.txt") = "hello from the test")
+Check("clipboard is left as it was", A_Clipboard = "keep me")
+WinActivate(other.Hwnd), Sleep(1800)
+
+; Drag something onto the notch and hold it there.
+MouseMove(mid - 300, 400), Click("Down"), Sleep(200)
+MouseMove(mid, 12, 10), Sleep(2600)
+Check("holding a drag over the notch opens the app", Shown(STANDIN))
+Click("Up"), Sleep(300), MouseMove(100, A_ScreenHeight - 60)
+WinActivate(other.Hwnd), Sleep(1800)
+
+; Put a different app in the notch through the menu. Wine cannot read the menu of
+; another process, so this part only runs on Windows.
+if DllCall("GetProcAddress", "Ptr", DllCall("GetModuleHandle", "Str", "ntdll", "Ptr"), "AStr", "wine_get_version", "Ptr") {
+    Log("skip  app switching (running under Wine)")
+} else {
+    MouseMove(mid, 12), Sleep(700), Click("Right"), Sleep(900)
+    ClickItem("App in the notch"), ClickItem("Notes"), MouseMove(100, A_ScreenHeight - 60), Sleep(2200)
+    Check("switching apps opens the new one", Shown(NOTES) && NotchWidth() > 400)
+    WinGetPos(&x, &y, &w, &h, STANDIN)
+    Check("and gives the old window back", Shown(STANDIN) && x = 60 && y = 200 && w = 600 && h = 400)
+    MouseMove(mid, 12), Sleep(400), Click("Right"), Sleep(900)
+    ClickItem("App in the notch"), ClickItem("Claude"), MouseMove(100, A_ScreenHeight - 60), Sleep(2200)
+    Check("switching back works", AppAt(620, 440) && Shown(NOTES))
+}
+
+WinActivate(other.Hwnd)
+full := Gui("-Caption", "Full"), full.Show("x0 y0 w" A_ScreenWidth " h" A_ScreenHeight)
+WinActivate(full.Hwnd), Sleep(1300)
+Check("hides behind a full-screen app", !Shown(NOTCH))
+MouseMove(mid, 0), Sleep(1000)
+Check("mouse at the top centre brings it back", Shown(NOTCH))
+MouseMove(mid, A_ScreenHeight - 60), Sleep(1600)
+Check("and it hides again", !Shown(NOTCH))
+full.Destroy(), WinActivate(other.Hwnd), Sleep(1000)
+Check("returns after full screen", Shown(NOTCH))
+
+for id in WinGetList("ahk_class AutoHotkey")
+    if InStr(WinGetTitle(id), "notchkin.ahk")
+        PostMessage(0x111, 65405, 0, , id)
+Sleep(1200)
+WinGetPos(&x, &y, &w, &h, STANDIN)
+Check("quitting restores the window", Shown(STANDIN) && x = 60 && y = 200 && w = 600 && h = 400 && !(WinGetExStyle(STANDIN) & 8))
+Log(failed ? "FAIL" : "PASS")
+ExitApp(failed ? 1 : 0)
