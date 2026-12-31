@@ -155,6 +155,7 @@ OwnTitleBar() {
     return window
 }
 
+WinActivate(other.Hwnd), Sleep(1800)                  ; the notch is still open after switching apps
 PickHiding(2)
 Check("hiding only for full screen is saved", Setting("hideBehind") = "full")
 big := OwnTitleBar()

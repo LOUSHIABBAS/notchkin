@@ -25,10 +25,12 @@ jobs:
       - name: Test
         run: tests\run.ps1 "$pwd\tools\AutoHotkey64.exe"
       - name: Compile
+        if: ${{ !cancelled() }}
         run: |
           Start-Process tools\compiler\Ahk2Exe.exe "/in notchkin.ahk /out Notchkin.exe /base tools\AutoHotkey64.exe /silent verbose" -Wait
           if (!(Test-Path Notchkin.exe)) { throw "Notchkin.exe was not built" }
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: Notchkin
           path: Notchkin.exe
