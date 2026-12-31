@@ -29,6 +29,13 @@ jobs:
         run: |
           Start-Process tools\compiler\Ahk2Exe.exe "/in notchkin.ahk /out Notchkin.exe /base tools\AutoHotkey64.exe /silent verbose" -Wait
           if (!(Test-Path Notchkin.exe)) { throw "Notchkin.exe was not built" }
+      - name: Start the exe
+        if: ${{ !cancelled() }}
+        run: |
+          $app = Start-Process .\Notchkin.exe -PassThru
+          Start-Sleep 5
+          if ($app.HasExited) { throw "Notchkin.exe closed by itself" }
+          Stop-Process $app
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

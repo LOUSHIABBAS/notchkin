@@ -149,7 +149,9 @@ PickHiding(n) {
 OwnTitleBar() {
     window := Gui("+Resize", "Own title bar"), window.Show("Maximize"), Sleep(300)
     WinSetStyle("-0xC00000", window.Hwnd)
-    WinMove(-8, -8, A_ScreenWidth + 16, A_ScreenHeight + 16, window.Hwnd)    ; as with an auto-hiding taskbar
+    MonitorGetWorkArea(, , , , &bottom)
+    if (bottom = A_ScreenHeight)             ; no taskbar in the way: maximized windows spill over every edge
+        WinMove(-8, -8, A_ScreenWidth + 16, A_ScreenHeight + 16, window.Hwnd)
     if (WinGetMinMax(window.Hwnd) != 1)
         Log("       test window is not maximized")
     return window
