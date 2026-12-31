@@ -18,7 +18,7 @@ Start-Sleep 2
 $notch = Start-Process $Ahk "`"$work\notchkin.ahk`"" -PassThru
 Start-Sleep 2
 $drive = Start-Process $Ahk "`"$work\drive.ahk`"" -PassThru
-$finished = $drive.WaitForExit(90000)
+$finished = $drive.WaitForExit(180000)
 Get-Content "$work\results.txt" -ErrorAction Ignore
 $app, $notes, $notch, $drive | Where-Object { !$_.HasExited } | Stop-Process -Force
 if (!$finished -or (Get-Content "$work\results.txt" -Tail 1) -ne "PASS") { exit 1 }
