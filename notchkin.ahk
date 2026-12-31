@@ -702,7 +702,7 @@ Watch() {
             return
         }
     }
-    S.full := IsFullScreen()
+    S.full := ShouldHide()
 }
 
 ; Hold a dragged file over the notch and the app opens so you can drop it in.
@@ -1058,7 +1058,7 @@ DrawButtons(right, a, rgb) {
 ; Drawn fresh every frame. Each control adds itself to U.hits. The finished list becomes
 ; S.hits in one step, because a click can arrive halfway through a frame.
 
-PanelRows() => S.tab = 1 ? 9 : S.tab = 2 ? 10 : S.tab = 3 ? 3 : Min(Max(S.apps.Length, 1), 9)
+PanelRows() => S.tab = 1 ? 9 : S.tab = 2 ? 11 : S.tab = 3 ? 3 : Min(Max(S.apps.Length, 1), 9)
 PanelHeight() => 104 + PanelRows() * ROW + 38
 
 DrawSettings(x, a) {
@@ -1082,7 +1082,10 @@ DrawSettings(x, a) {
         case 2:
             UiSlider("App width", 360, MaxAppSize().w, AppSize().w, " px", SetAppSize.Bind("w"))
             UiSlider("App height", 260, MaxAppSize().h, AppSize().h, " px", SetAppSize.Bind("h"))
-            UiChoice("Hide behind", ["Nothing", "Full screen", "+ Maximized"], ["never", "full", "max"], "hideBehind", 282)
+            UiChoice("Hide the notch", ["Never", "Full screen", "Maximized too"], ["never", "full", "max"], "hideBehind", 300)
+            UiNote(Map("never", "Always stays on top, even over games and videos."
+                , "full", "Hides for games, full-screen videos and F11."
+                , "max", "Also hides when a window is maximized (the square button by its X).")[O.hideBehind])
             UiToggle("Open on hover", "openOnHover")
             UiSlider("Hover delay", 10, 150, O.hoverDelay, " ms", SetOption.Bind("hoverDelay"), 10)
             UiToggle("Close when I click away", "autoClose")
@@ -1093,7 +1096,7 @@ DrawSettings(x, a) {
         case 3:
             UiRecorder("Open or close", "keys")
             UiRecorder("Ask about selected text", "askKeys")
-            Text("Click a shortcut, then press the keys you want.", x + 22, U.y, PANEL - 44, ROW, 12, Alpha(0xFFFFFF, a * 0.5), 0)
+            UiNote("Click a shortcut, then press the keys you want.")
         case 4:
             for item in S.apps {
                 if (A_Index > 9)
@@ -1118,6 +1121,12 @@ UiLabel(label) {
     Text(label, U.x + 22, U.y, 260, ROW, 13, Alpha(0xFFFFFF, U.a * 0.88), 0)
     U.y += ROW
     return U.y - ROW
+}
+
+; A dimmer line that explains the control above it.
+UiNote(note) {
+    Text(note, U.x + 22, U.y - 4, PANEL - 44, ROW - 8, 12, Alpha(0xFFFFFF, U.a * 0.5), 0)
+    U.y += ROW
 }
 
 Box(x, y, w, h, r, argb) {
@@ -1457,25 +1466,50 @@ FindApp() {
     return best
 }
 
-IsFullScreen() {
-    try {
-        id := WinGetID("A")
-        if (id = DllCall("GetDesktopWindow", "Ptr"))
-            return false
-        ; The desktop, Start menu, search and Alt+Tab also cover the screen.
-        if (WinGetProcessName(id) ~= "i)^(explorer|SearchHost|StartMenuExperienceHost|ShellExperienceHost)\.exe$")
-            return false
-        M := Area()
-        WinGetPos(&x, &y, &w, &h, id)
-        if (O.hideBehind = "never")
-            return false
-        if (WinGetMinMax(id) = 1 && O.hideBehind = "max")
-            return x + w / 2 > M.x && x + w / 2 < M.x + M.w && y + h / 2 > M.y && y + h / 2 < M.y + M.h
-        if (WinGetStyle(id) & 0xC00000) = 0xC00000
-            return false
-        return x <= M.x && y <= M.y && x + w >= M.x + M.w && y + h >= M.y + M.h
+; What fills the notch's monitor: "full" (a game, a full-screen video), "max" (a maximized
+; window) or "". Looks at the front window there, even when another monitor has the focus.
+; Title-bar flags are no use here: many apps draw their own bar, and some full-screen apps keep the flag.
+Filling() {
+    M := Area()
+    for id in WinGetList() {
+        try {
+            style := WinGetExStyle(id), state := WinGetMinMax(id)
+            if (id = Notch.Hwnd || state = -1 || (style & 0x080000A0))   ; tool, click-through and overlay windows
+                continue
+            if (WinGetClass(id) ~= "^(Progman|WorkerW|Shell_|Windows\.UI\.Core|XamlExplorerHost|MultitaskingView|ForegroundStaging)")
+                continue                                                ; desktop, taskbar, Start, search, Alt+Tab
+            v := VisibleRect(id), midX := (v.l + v.r) / 2, midY := (v.t + v.b) / 2
+            if (midX < M.x || midX >= M.x + M.w || midY < M.y || midY >= M.y + M.h)
+                continue
+            covers := v.l <= M.x && v.t <= M.y && v.r >= M.x + M.w && v.b >= M.y + M.h
+            ; A maximized window stops at the taskbar. With no taskbar in the way (auto-hide,
+            ; second monitor) it covers everything too, so trust its maximized state there.
+            if (covers && (state != 1 || M.workH < M.h))
+                return "full"
+            if (state = 1)
+                return "max"
+            if (style & 8)                       ; a small always-on-top window, such as a pop-out video
+                continue
+            return ""
+        }
     }
-    return false
+    return ""
+}
+
+ShouldHide() {
+    if (O.hideBehind = "never")
+        return false
+    state := Filling()
+    return state = "full" || state = "max" && O.hideBehind = "max"
+}
+
+; Where a window appears to be, without its invisible resize borders.
+VisibleRect(id) {
+    rc := Buffer(16, 0)
+    if !DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", id, "UInt", 9, "Ptr", rc, "UInt", 16, "Int")
+        return {l: NumGet(rc, 0, "Int"), t: NumGet(rc, 4, "Int"), r: NumGet(rc, 8, "Int"), b: NumGet(rc, 12, "Int")}
+    WinGetPos(&x, &y, &w, &h, id)
+    return {l: x, t: y, r: x + w, b: y + h}
 }
 
 ; Always hand the app window back in its normal state.

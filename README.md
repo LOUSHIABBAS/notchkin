@@ -40,7 +40,7 @@ Quitting puts the app's window back where it was.
 
 - **Look:** any colour, notch size, left / centre / right position, animation speed, resting opacity,
   blending into the app's colour, and the clock.
-- **Behaviour:** exact app size, what to hide behind, open on hover and its delay, closing when you click
+- **Behaviour:** exact app size, when the notch hides (never, full screen, or maximized too), open on hover and its delay, closing when you click
   away, returning to your last window, following the mouse between monitors, naps, and starting with Windows.
 - **Shortcuts:** click one and press the keys you want.
 - **App:** choose which open app lives in the notch. Each app remembers its own size.

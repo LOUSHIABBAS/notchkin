@@ -135,6 +135,43 @@ if DllCall("GetProcAddress", "Ptr", DllCall("GetModuleHandle", "Str", "ntdll", "
     Check("switching back works", AppAt(620, 440) && Shown(NOTES))
 }
 
+; Choose when to hide in the panel: 2 is full screen only, 3 is maximized windows as well.
+PickHiding(n) {
+    Send("^+{Space}"), Sleep(1800)
+    WinGetPos(, , &w, , STANDIN)
+    MouseMove(mid + (w + 16) // 2 - 88, 21), Sleep(300), Click(), Sleep(1800)
+    MouseMove(mid - 54, 72), Sleep(200), Click(), Sleep(900)
+    MouseMove(mid - 85 + (2 * n - 1) * 50, 196), Sleep(200), Click(), Sleep(400)
+    MouseMove(mid + 186, 28), Sleep(200), Click(), Sleep(1000)
+    MouseMove(100, A_ScreenHeight - 60), Sleep(600)
+}
+; A maximized window without the usual title bar, as Discord, Spotify and others have.
+OwnTitleBar() {
+    window := Gui("+Resize", "Own title bar"), window.Show("Maximize"), Sleep(300)
+    WinSetStyle("-0xC00000", window.Hwnd)
+    WinMove(-8, -8, A_ScreenWidth + 16, A_ScreenHeight + 16, window.Hwnd)    ; as with an auto-hiding taskbar
+    if (WinGetMinMax(window.Hwnd) != 1)
+        Log("       test window is not maximized")
+    return window
+}
+
+PickHiding(2)
+Check("hiding only for full screen is saved", Setting("hideBehind") = "full")
+big := OwnTitleBar()
+WinActivate(big.Hwnd), Sleep(1300)
+Check("then a maximized window leaves the notch alone", Shown(NOTCH))
+big.Destroy()
+video := Gui(, "Full screen, title bar flag kept"), video.Show("x0 y0 w400 h300")
+WinMove(-10, -40, A_ScreenWidth + 20, A_ScreenHeight + 60, video.Hwnd)
+WinActivate(video.Hwnd), Sleep(1300)
+Check("and a full-screen app with a title bar flag hides it", !Shown(NOTCH))
+video.Destroy(), WinActivate(other.Hwnd), Sleep(1000)
+PickHiding(3)
+big := OwnTitleBar()
+WinActivate(big.Hwnd), Sleep(1300)
+Check("maximized too: a maximized window hides it", !Shown(NOTCH))
+big.Destroy(), WinActivate(other.Hwnd), Sleep(1000)
+
 WinActivate(other.Hwnd)
 full := Gui("-Caption", "Full"), full.Show("x0 y0 w" A_ScreenWidth " h" A_ScreenHeight)
 WinActivate(full.Hwnd), Sleep(1300)
