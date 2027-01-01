@@ -11,6 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 15
     env:
       AHK: https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.19/AutoHotkey_2.0.19.zip
       AHK2EXE: https://github.com/AutoHotkey/Ahk2Exe/releases/download/Ahk2Exe1.1.37.02a2/Ahk2Exe1.1.37.02a2.zip
@@ -32,10 +33,29 @@ jobs:
       - name: Start the exe
         if: ${{ !cancelled() }}
         run: |
-          $app = Start-Process .\Notchkin.exe -PassThru
+          $app = Start-Process .\Notchkin.exe "/portable" -PassThru
           Start-Sleep 5
           if ($app.HasExited) { throw "Notchkin.exe closed by itself" }
           Stop-Process $app
+      - name: Install and uninstall
+        if: ${{ !cancelled() }}
+        run: |
+          $env:NOTCHKIN_HOME = "$env:TEMP\notchkin-home"
+          $exe = "$env:NOTCHKIN_HOME\Notchkin.exe"
+          $icon = Join-Path ([Environment]::GetFolderPath("Desktop")) "Notchkin.lnk"
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Notchkin"
+          # Not -Wait: that also waits for the copy it starts, which keeps running.
+          $setup = Start-Process .\Notchkin.exe "/install" -PassThru
+          if (!$setup.WaitForExit(30000)) { throw "the install did not finish" }
+          Start-Sleep 5
+          if (!(Get-Process Notchkin -ErrorAction Ignore | Where-Object Path -eq $exe)) { throw "the installed copy is not running" }
+          if (!(Test-Path $icon)) { throw "no desktop icon" }
+          if ((Get-ItemProperty $key).DisplayName -ne "Notchkin") { throw "not in the list of installed apps" }
+          $remove = Start-Process $exe "/uninstall /quiet" -PassThru
+          if (!$remove.WaitForExit(30000)) { throw "the uninstall did not finish" }
+          Start-Sleep 8
+          if (Get-Process Notchkin -ErrorAction Ignore) { throw "still running after uninstall" }
+          if ((Test-Path $exe) -or (Test-Path $icon) -or (Test-Path $key)) { throw "uninstall left something behind" }
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
