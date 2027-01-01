@@ -637,6 +637,7 @@ CheckForUpdate(manual := false) {
     if (S.req || S.update)                       ; already asking, or already installing
         return
     S.manual := manual
+    Save("updateStage", "check")
     feed := EnvGet("NOTCHKIN_UPDATE_FEED")       ; the tests name a version and a local file here
     if feed {
         lines := FileExist(feed) ? StrSplit(FileRead(feed), "`n", "`r") : [""]
@@ -682,6 +683,7 @@ FoundRelease(version, source := "") {
             Say(version = "" ? "Couldn't check for updates" : "You have the newest Notchkin", 3)
         return
     }
+    Save("updateStage", "found " version " phase " S.phase)
     S.update := {version: version, source: source || RELEASES "/download/" (A_IsCompiled ? "Notchkin.exe" : "notchkin.ahk")}
     SetTimer(UpdateWhenIdle, 1000)
 }
@@ -691,12 +693,14 @@ UpdateWhenIdle() {
     if (S.phase != "pill" || S.hover || S.tips.Length || S.t < S.messageUntil)
         return
     SetTimer(UpdateWhenIdle, 0)
+    Save("updateStage", "idle")
     Say("Updating to Notchkin " S.update.version "...", 8)
     SetTimer(InstallUpdate, -500)                ; after the message has been drawn
 }
 
 ; Windows lets a running program be renamed but not overwritten, so the old file steps aside.
 InstallUpdate() {
+    Save("updateStage", "install")
     u := S.update, here := A_ScriptFullPath, fresh := here ".new", aside := here ".old"
     try {
         if FileExist(u.source)
