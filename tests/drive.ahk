@@ -104,6 +104,20 @@ Send("^+{Space}"), Sleep(1500)
 Check("shortcut closes it", !Shown(STANDIN))
 Check("focus goes back to the previous app", WinActive(other.Hwnd))
 
+; In Terminal Lounge the notch works the lounge's own big screen and leaves the app alone.
+LOUNGE := "Lounge ahk_class LoungeStandin"
+Presses() => FileExist(A_ScriptDir "\f9.txt") ? StrLen(FileRead(A_ScriptDir "\f9.txt")) : 0
+WinActivate(LOUNGE), Sleep(500)
+Send("^+{Space}"), Sleep(1200)
+Check("in Terminal Lounge the shortcut drops its screen", Presses() = 1 && !Shown(STANDIN))
+MouseMove(mid, 15), Sleep(1000), Click(), Sleep(1200)
+Check("and a click on the notch does too", Presses() = 2 && !Shown(STANDIN) && WinActive(LOUNGE))
+MouseMove(100, A_ScreenHeight - 60), Sleep(300)
+WinActivate(other.Hwnd), Sleep(500)
+Send("^+{Space}"), Sleep(1800)
+Check("elsewhere it opens the app as before", Presses() = 2 && Shown(STANDIN))
+Send("^+{Space}"), Sleep(1500)
+
 field := other.Add("Edit", "x5 y5 w180", "hello from the test")
 WinActivate(other.Hwnd), field.Focus(), Sleep(200)
 A_Clipboard := "keep me"
