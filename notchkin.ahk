@@ -4,10 +4,17 @@
 #Requires AutoHotkey v2.0 64-bit
 #SingleInstance Force
 #NoTrayIcon
+;@Ahk2Exe-SetMainIcon notchkin.ico
+;@Ahk2Exe-SetName Notchkin
+;@Ahk2Exe-SetDescription Notchkin
+;@Ahk2Exe-SetVersion 2.2
 
-global VERSION := "2.1"
+global VERSION := "2.2"
 global RELEASES := "https://github.com/LOUSHIABBAS/notchkin/releases/latest"
 global SETTINGS := (EnvGet("NOTCHKIN_DIR") || A_AppData "\Notchkin") "\settings.ini"
+global HOME := EnvGet("NOTCHKIN_HOME") || EnvGet("LOCALAPPDATA") "\Programs\Notchkin"   ; where the exe installs itself
+global UNINSTALL_KEY := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Notchkin"
+Setup()
 global PALETTE := Map("Periwinkle", 0x7C8CF8, "Coral", 0xE0795A, "Mint", 0x4FC3A1, "Sunflower", 0xF2B84B, "Rose", 0xEC7FA9)
 
 ; Options, loaded from settings.ini and saved whenever one changes.
@@ -298,6 +305,8 @@ ShowMenu() {
     m.Add("Settings", (*) => OpenSettings())
     m.Add("Show tips", (*) => ShowTips())
     m.Add("Check for updates", (*) => CheckForUpdate(true))
+    if (A_IsCompiled && !Installed())
+        m.Add("Install on this PC", (*) => (Run('"' A_ScriptFullPath '" /install'), ExitApp()))
     m.Add()
     m.Add("Quit and restore " App.name, (*) => ExitApp())
     m.Show()
@@ -621,6 +630,67 @@ CloseSettings() {
         S.hook.Stop()
     S.slider := 0
     SetPhase("pill")
+}
+
+; ==================== Install ====================
+; The downloaded exe offers to move in: a copy in the user's apps folder (no administrator
+; needed, and the updater can replace it), icons on the desktop and in the Start menu, and an
+; entry in Windows' list of installed apps. Then the download can be deleted.
+;   Notchkin.exe /install     install without asking
+;   Notchkin.exe /portable    run from where it is, without asking
+;   Notchkin.exe /uninstall   remove it (add /quiet to skip the question)
+
+Installed() => A_ScriptFullPath = HOME "\Notchkin.exe"
+
+Setup() {
+    arg := A_Args.Length ? A_Args[1] : ""
+    if (arg = "/uninstall")
+        Uninstall(A_Args.Length > 1 && A_Args[2] = "/quiet")
+    if (!A_IsCompiled || Installed() || arg = "/portable")
+        return
+    if (arg != "/install") {
+        if Load("portable", 0)
+            return
+        if (MsgBox("Install Notchkin on this PC?`n`nYes keeps it with your apps and adds a desktop icon, "
+            . "so the file you downloaded can be deleted.`nNo runs it from where it is.", "Notchkin", "YesNo Iconi") != "Yes") {
+            Save("portable", 1)
+            return
+        }
+    }
+    target := HOME "\Notchkin.exe"
+    try {
+        CloseOlderCopies()                       ; an installed copy may be running
+        DirCreate(HOME)
+        FileCopy(A_ScriptFullPath, target, true)
+        FileCreateShortcut(target, A_Desktop "\Notchkin.lnk", HOME, , "Notchkin")
+        FileCreateShortcut(target, A_Programs "\Notchkin.lnk", HOME, , "Notchkin")
+        for name, value in Map("DisplayName", "Notchkin", "DisplayVersion", VERSION, "DisplayIcon", target
+            , "InstallLocation", HOME, "UninstallString", '"' target '" /uninstall'
+            , "QuietUninstallString", '"' target '" /uninstall /quiet', "URLInfoAbout", RegExReplace(RELEASES, "/releases.*"))
+            RegWrite(value, "REG_SZ", UNINSTALL_KEY, name)
+        RegWrite(1, "REG_DWORD", UNINSTALL_KEY, "NoModify")
+        RegWrite(1, "REG_DWORD", UNINSTALL_KEY, "NoRepair")
+        Save("portable", 0)
+        Run('"' target '"')
+        ExitApp()
+    } catch as problem {
+        MsgBox("Notchkin could not be installed, so it will run from here.`n`n" problem.Message, "Notchkin", "Icon!")
+    }
+}
+
+Uninstall(quiet) {
+    if (!quiet && MsgBox("Remove Notchkin and its settings from this PC?", "Notchkin", "YesNo Icon?") != "Yes")
+        ExitApp()
+    CloseOlderCopies()                           ; puts the app's window back where it was
+    for link in [A_Desktop, A_Programs, A_Startup]
+        try FileDelete(link "\Notchkin.lnk")
+    try RegDeleteKey(UNINSTALL_KEY)
+    try FileDelete(SETTINGS)
+    try DirDelete(RegExReplace(SETTINGS, "\\[^\\]+$"))          ; only if nothing else is in it
+    ; A running program cannot delete itself, so a hidden command does it a moment later.
+    exe := HOME "\Notchkin.exe"
+    Run(A_ComSpec ' /c ping -n 3 127.0.0.1 >nul & del /q "' exe '" "' exe '.old" "' exe '.new" & rmdir "' HOME '"', , "Hide")
+    ExitApp()
 }
 
 ; ==================== Updates ====================

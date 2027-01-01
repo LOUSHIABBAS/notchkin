@@ -32,10 +32,26 @@ jobs:
       - name: Start the exe
         if: ${{ !cancelled() }}
         run: |
-          $app = Start-Process .\Notchkin.exe -PassThru
+          $app = Start-Process .\Notchkin.exe "/portable" -PassThru
           Start-Sleep 5
           if ($app.HasExited) { throw "Notchkin.exe closed by itself" }
           Stop-Process $app
+      - name: Install and uninstall
+        if: ${{ !cancelled() }}
+        run: |
+          $env:NOTCHKIN_HOME = "$env:TEMP\notchkin-home"
+          $exe = "$env:NOTCHKIN_HOME\Notchkin.exe"
+          $icon = Join-Path ([Environment]::GetFolderPath("Desktop")) "Notchkin.lnk"
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Notchkin"
+          Start-Process .\Notchkin.exe "/install" -Wait
+          Start-Sleep 5
+          if (!(Get-Process Notchkin -ErrorAction Ignore | Where-Object Path -eq $exe)) { throw "the installed copy is not running" }
+          if (!(Test-Path $icon)) { throw "no desktop icon" }
+          if ((Get-ItemProperty $key).DisplayName -ne "Notchkin") { throw "not in the list of installed apps" }
+          Start-Process $exe "/uninstall /quiet" -Wait
+          Start-Sleep 8
+          if (Get-Process Notchkin -ErrorAction Ignore) { throw "still running after uninstall" }
+          if ((Test-Path $exe) -or (Test-Path $icon) -or (Test-Path $key)) { throw "uninstall left something behind" }
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

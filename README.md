@@ -16,6 +16,12 @@ open app instead. It moves the real window, so you keep your account, history an
 2. Windows may say "Windows protected your PC", because the file isn't code-signed. If you're happy to
    continue, choose **More info > Run anyway**. Some antivirus tools also flag AutoHotkey programs.
 
+3. Say **Yes** when it offers to install. Notchkin then lives with your apps, with an icon on the desktop
+   and in the Start menu, and the file you downloaded can be deleted. It needs no administrator rights.
+   Say **No** to run it from where it is; right-click the notch > **Install on this PC** if you change your mind.
+
+To remove it, use **Settings > Apps > Installed apps** in Windows, like any other app.
+
 To avoid the exe, install [AutoHotkey v2](https://www.autohotkey.com) and double-click `notchkin.ahk`.
 It's the same program, and you can read all of it first.
 
