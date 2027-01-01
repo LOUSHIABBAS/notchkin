@@ -64,7 +64,7 @@ Quitting puts the app's window back where it was.
 Notchkin sends nothing about you anywhere. Once a day it asks GitHub for the address of its newest
 release, and when there is one it downloads it from this repository and restarts itself. Turn that off
 with **Update automatically** in Settings and it makes no network requests at all. It reads the clipboard only when you press Ctrl+Alt+Q, then restores
-it. Settings are stored in `%APPDATA%\Notchkin\settings.ini`.
+it. Settings are stored in `%APPDATA%\Notchkin\settings.ini`. The full text is in [PRIVACY.md](PRIVACY.md).
 
 ## Develop
 

@@ -84,7 +84,7 @@ MakeCanvas()
 
 global STARTUP_LINK := A_Startup "\Notchkin.lnk"
 global OLD_STARTUP_LINK := A_Startup "\Claude Notch.lnk"       ; from before the rename
-if (FileExist(OLD_STARTUP_LINK) || FileExist(STARTUP_LINK)) {
+if (!Packaged() && (FileExist(OLD_STARTUP_LINK) || FileExist(STARTUP_LINK))) {
     try FileDelete(OLD_STARTUP_LINK)
     try MakeStartupLink()                                      ; point it at this copy
 }
@@ -112,8 +112,10 @@ if (Load("updatedTo", "") != "") {
     Say("Updated to Notchkin " Load("updatedTo", ""))
     Save("updatedTo", "")
 }
-SetTimer(() => DailyCheck(), -20000)              ; soon after starting, then once a day
-SetTimer(DailyCheck, 86400000)
+if !Packaged() {                                  ; the Store updates its own copy
+    SetTimer(() => DailyCheck(), -20000)          ; soon after starting, then once a day
+    SetTimer(DailyCheck, 86400000)
+}
 Pace(15)
 
 ; Two notches would fight over the same window and shortcut, so ask any other copy
@@ -304,8 +306,9 @@ ShowMenu() {
     m.Add("App in the notch", apps)
     m.Add("Settings", (*) => OpenSettings())
     m.Add("Show tips", (*) => ShowTips())
-    m.Add("Check for updates", (*) => CheckForUpdate(true))
-    if (A_IsCompiled && !Installed())
+    if !Packaged()
+        m.Add("Check for updates", (*) => CheckForUpdate(true))
+    if (A_IsCompiled && !Packaged() && !Installed())
         m.Add("Install on this PC", (*) => (Run('"' A_ScriptFullPath '" /install'), ExitApp()))
     m.Add()
     m.Add("Quit and restore " App.name, (*) => ExitApp())
@@ -642,7 +645,20 @@ CloseSettings() {
 
 Installed() => A_ScriptFullPath = HOME "\Notchkin.exe"
 
+; True for the Microsoft Store copy. Windows installs, updates and removes that one,
+; so none of the code below that does those things may run in it.
+Packaged() {
+    static answer := -1
+    if (answer = -1) {
+        length := 0                              ; 15700 means "this process is in no package"
+        answer := DllCall("GetCurrentPackageFullName", "UInt*", &length, "Ptr", 0, "Int") != 15700
+    }
+    return answer
+}
+
 Setup() {
+    if Packaged()
+        return
     arg := A_Args.Length ? A_Args[1] : ""
     if (arg = "/uninstall")
         Uninstall(A_Args.Length > 1 && A_Args[2] = "/quiet")
@@ -1279,7 +1295,7 @@ DrawButtons(right, a, rgb) {
 ; Drawn fresh every frame. Each control adds itself to U.hits. The finished list becomes
 ; S.hits in one step, because a click can arrive halfway through a frame.
 
-PanelRows() => S.tab = 1 ? 9 : S.tab = 2 ? 13 : S.tab = 3 ? 3 : Min(Max(S.apps.Length, 1), 9)
+PanelRows() => S.tab = 1 ? 9 : S.tab = 2 ? (Packaged() ? 12 : 13) : S.tab = 3 ? 3 : Min(Max(S.apps.Length, 1), 9)
 PanelHeight() => 104 + PanelRows() * ROW + 38
 
 DrawSettings(x, a) {
@@ -1314,8 +1330,13 @@ DrawSettings(x, a) {
             UiToggle("Follow my mouse between monitors", "followMouse")
             UiToggle("Open here instead of Claude's quick entry", "quickEntry")
             UiToggle("Pip naps when it's quiet", "naps")
-            UiToggle("Start with Windows", "startup")
-            UiToggle("Update automatically  ·  v" VERSION, "autoUpdate")
+            if Packaged() {                      ; Windows owns the switch for a Store app
+                y := UiLabel("Start with Windows  ·  v" VERSION)
+                UiButton(PANEL - 190, y + 5, 170, 27, "Open Windows settings", false, (*) => Run("ms-settings:startupapps"))
+            } else {
+                UiToggle("Start with Windows", "startup")
+                UiToggle("Update automatically  ·  v" VERSION, "autoUpdate")
+            }
         case 3:
             UiRecorder("Open or close", "keys")
             UiRecorder("Ask about selected text", "askKeys")

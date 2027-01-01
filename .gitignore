@@ -2,3 +2,4 @@ Notchkin.exe
 tools/
 *.zip
 tests/results.txt
+store/layout/
