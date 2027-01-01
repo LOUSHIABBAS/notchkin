@@ -16,3 +16,5 @@ DllCall("CreateWindowExW", "UInt", 0, "Str", name, "Str", title, "UInt", 0x90000
 
 ; Record a paste so the tests can see what arrived.
 OnMessage(0x100, (key, *) => key = 0x56 && GetKeyState("Ctrl") ? FileAppend(A_Clipboard, A_ScriptDir "\pasted.txt") : "")
+; Count presses of F9, which Notchkin sends to Terminal Lounge.
+OnMessage(0x100, (key, *) => key = 0x78 ? FileAppend("x", A_ScriptDir "\f9.txt") : "")

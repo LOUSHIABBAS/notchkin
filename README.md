@@ -50,6 +50,8 @@ Quitting puts the app's window back where it was.
 - **Games:** some anti-cheat systems object to AutoHotkey programs. Quit Notchkin before you play.
 - **Admin apps:** Windows doesn't let a normal program move a window that runs as administrator.
 - **Microsoft Store apps** that share the `ApplicationFrameHost` process can't be picked yet.
+- **Terminal Lounge:** while you are in it, the notch and its shortcut drop down the lounge's own big
+  screen instead of your app.
 - **Several monitors:** the notch follows your mouse. This is new, so please report problems.
 
 ## Privacy

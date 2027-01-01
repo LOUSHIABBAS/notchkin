@@ -117,7 +117,19 @@ CloseOlderCopies() {
 
 ; ==================== Opening and closing ====================
 
+; Terminal Lounge has a big screen of its own that drops from the top. While you are in there,
+; the notch opens and closes that one. F9 is its key for it.
+InLounge() {
+    if (S.phase != "pill" || App.exe = "Terminal Lounge.exe" || !WinActive("ahk_exe Terminal Lounge.exe"))
+        return false
+    Send("{F9}")
+    S.happyUntil := S.t + 1.2
+    return true
+}
+
 Toggle() {
+    if InLounge()
+        return
     switch S.phase {
         case "pill", "closing": Open()
         case "open", "opening": Close()
@@ -687,7 +699,10 @@ Watch() {
         return
     FollowMouse(c)
     if (O.openOnHover && S.hover && S.t - S.hoverSince > O.hoverDelay / 100) {
-        Open()
+        if InLounge()
+            S.hoverSince := S.t + 1e9        ; once for each visit of the mouse
+        else
+            Open()
         return
     }
     if (S.t < S.slowAt)
