@@ -5,6 +5,8 @@
 #SingleInstance Force
 #NoTrayIcon
 
+global VERSION := "2.1"
+global RELEASES := "https://github.com/LOUSHIABBAS/notchkin/releases/latest"
 global SETTINGS := (EnvGet("NOTCHKIN_DIR") || A_AppData "\Notchkin") "\settings.ini"
 global PALETTE := Map("Periwinkle", 0x7C8CF8, "Coral", 0xE0795A, "Mint", 0x4FC3A1, "Sunflower", 0xF2B84B, "Rose", 0xEC7FA9)
 
@@ -27,7 +29,8 @@ global O := {
     matchApp: Integer(Load("matchApp", 1)),      ; blend into the app's background colour
     clock24: Integer(Load("clock24", 0)),
     naps: Integer(Load("naps", 1)),              ; Pip falls asleep when ignored
-    quickEntry: Integer(Load("quickEntry", 1))   ; Claude's own small pop-up opens the notch instead
+    quickEntry: Integer(Load("quickEntry", 1)),  ; Claude's own small pop-up opens the notch instead
+    autoUpdate: Integer(Load("autoUpdate", 1))   ; look for a new release once a day and install it
 }
 
 ; The app that lives in the notch.
@@ -56,7 +59,8 @@ global S := {phase: "pill", since: 0, last: 0, t: 0.0
     , full: false, tuck: false, tuckY: 0.0, topSince: 0.0, peekUntil: 0.0
     , tips: [], previous: 0, paste: "", dragSince: 0.0, monitor: 0, otherSince: 0.0, area: 0, areaAt: 0.0, gentle: false, known: 0
     , sizing: 0, next: "", tab: 1, hits: [], slider: 0, knobs: Map(), aSet: 0.0, fade: 1.0
-    , apps: [], recording: "", hook: 0, resetArmed: 0.0, wasDown: false}
+    , apps: [], recording: "", hook: 0, resetArmed: 0.0, wasDown: false
+    , update: 0, manual: false, req: 0, reqAt: 0}
 global TABS := ["Look", "Behaviour", "Shortcuts", "App"]
 global U := {hits: [], x: 0, y: 0, a: 0, mx: 0, my: 0, live: false}      ; layout of the settings panel being drawn
 global G := {bmp: 0, gfx: 0, dc: 0, dib: 0, fonts: Map()}
@@ -96,6 +100,13 @@ if !Load("welcomed", 0) {
     Save("welcomed", 1)
     ShowTips()
 }
+try FileDelete(A_ScriptFullPath ".old")             ; left behind by the last update
+if (Load("updatedTo", "") != "") {
+    Say("Updated to Notchkin " Load("updatedTo", ""))
+    Save("updatedTo", "")
+}
+SetTimer(() => DailyCheck(), -20000)              ; soon after starting, then once a day
+SetTimer(DailyCheck, 86400000)
 Pace(15)
 
 ; Two notches would fight over the same window and shortcut, so ask any other copy
@@ -286,6 +297,7 @@ ShowMenu() {
     m.Add("App in the notch", apps)
     m.Add("Settings", (*) => OpenSettings())
     m.Add("Show tips", (*) => ShowTips())
+    m.Add("Check for updates", (*) => CheckForUpdate(true))
     m.Add()
     m.Add("Quit and restore " App.name, (*) => ExitApp())
     m.Show()
@@ -609,6 +621,108 @@ CloseSettings() {
         S.hook.Stop()
     S.slider := 0
     SetPhase("pill")
+}
+
+; ==================== Updates ====================
+; Notchkin asks GitHub which release is newest: one request for a web address, with nothing
+; about you in it. A newer one is downloaded from the same place and swapped in while the
+; notch is closed. Off in Settings > Behaviour; the menu's "Check for updates" always works.
+
+DailyCheck() {
+    if O.autoUpdate
+        CheckForUpdate()
+}
+
+CheckForUpdate(manual := false) {
+    if (S.req || S.update)                       ; already asking, or already installing
+        return
+    S.manual := manual
+    feed := EnvGet("NOTCHKIN_UPDATE_FEED")       ; the tests name a version and a local file here
+    if feed {
+        lines := FileExist(feed) ? StrSplit(FileRead(feed), "`n", "`r") : [""]
+        FoundRelease(lines[1], lines.Length > 1 ? lines[2] : "")
+        return
+    }
+    try {
+        S.req := ComObject("WinHttp.WinHttpRequest.5.1")
+        S.req.Open("HEAD", RELEASES, true)       ; GitHub answers with the address of the newest release
+        S.req.SetRequestHeader("User-Agent", "Notchkin")
+        S.req.Send()
+        S.reqAt := A_TickCount
+        SetTimer(PollUpdate, 300)
+    } catch {
+        S.req := 0
+        FoundRelease("")
+    }
+}
+
+; The request runs in the background so the notch never freezes on a slow connection.
+PollUpdate() {
+    version := "", done := true
+    try {
+        if S.req.WaitForResponse(0) {
+            if RegExMatch(S.req.Option[1], "/tag/v?(\d+(\.\d+)*)$", &m)
+                version := m[1]
+        } else {
+            done := A_TickCount - S.reqAt > 15000
+        }
+    }
+    if !done
+        return
+    SetTimer(PollUpdate, 0)
+    S.req := 0
+    FoundRelease(version)
+}
+
+FoundRelease(version, source := "") {
+    manual := S.manual
+    S.manual := false
+    if (version = "" || VerCompare(version, VERSION) <= 0) {
+        if manual
+            Say(version = "" ? "Couldn't check for updates" : "You have the newest Notchkin", 3)
+        return
+    }
+    S.update := {version: version, source: source || RELEASES "/download/" (A_IsCompiled ? "Notchkin.exe" : "notchkin.ahk")}
+    SetTimer(UpdateWhenIdle, 1000)
+}
+
+; Never in the middle of something: wait until the notch is closed and the mouse is elsewhere.
+UpdateWhenIdle() {
+    if (S.phase != "pill" || S.hover || S.tips.Length || S.t < S.messageUntil)
+        return
+    SetTimer(UpdateWhenIdle, 0)
+    Say("Updating to Notchkin " S.update.version "...", 8)
+    SetTimer(InstallUpdate, -500)                ; after the message has been drawn
+}
+
+; Windows lets a running program be renamed but not overwritten, so the old file steps aside.
+InstallUpdate() {
+    u := S.update, here := A_ScriptFullPath, fresh := here ".new", aside := here ".old"
+    try {
+        if FileExist(u.source)
+            FileCopy(u.source, fresh, 1)
+        else
+            Download("*0 " u.source, fresh)
+        data := FileRead(fresh, "RAW")
+        if (data.Size < 20000 || A_IsCompiled && StrGet(data, 2, "CP0") != "MZ"
+            || !A_IsCompiled && !InStr(StrGet(data, "UTF-8"), "#Requires AutoHotkey"))
+            throw Error("not a Notchkin file")
+        FileMove(here, aside, 1)
+        try {
+            FileMove(fresh, here)
+        } catch as problem {
+            FileMove(aside, here)
+            throw problem
+        }
+        Save("updatedTo", u.version)
+        Save("lastUpdate", u.version)
+        Run(A_IsCompiled ? '"' here '"' : '"' A_AhkPath '" "' here '"')
+        ExitApp()
+    } catch {
+        try FileDelete(fresh)
+        S.update := 0                            ; try again at the next check
+        Say("Couldn't update. Get it from GitHub", 5)
+    }
 }
 
 ; ==================== Main loop ====================
@@ -1094,7 +1208,7 @@ DrawButtons(right, a, rgb) {
 ; Drawn fresh every frame. Each control adds itself to U.hits. The finished list becomes
 ; S.hits in one step, because a click can arrive halfway through a frame.
 
-PanelRows() => S.tab = 1 ? 9 : S.tab = 2 ? 12 : S.tab = 3 ? 3 : Min(Max(S.apps.Length, 1), 9)
+PanelRows() => S.tab = 1 ? 9 : S.tab = 2 ? 13 : S.tab = 3 ? 3 : Min(Max(S.apps.Length, 1), 9)
 PanelHeight() => 104 + PanelRows() * ROW + 38
 
 DrawSettings(x, a) {
@@ -1130,6 +1244,7 @@ DrawSettings(x, a) {
             UiToggle("Open here instead of Claude's quick entry", "quickEntry")
             UiToggle("Pip naps when it's quiet", "naps")
             UiToggle("Start with Windows", "startup")
+            UiToggle("Update automatically  ·  v" VERSION, "autoUpdate")
         case 3:
             UiRecorder("Open or close", "keys")
             UiRecorder("Ask about selected text", "askKeys")

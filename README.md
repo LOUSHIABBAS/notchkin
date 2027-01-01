@@ -42,7 +42,7 @@ Quitting puts the app's window back where it was.
   blending into the app's colour, and the clock.
 - **Behaviour:** exact app size, when the notch hides (never, full screen, or maximized too), open on hover and its delay, closing when you click
   away, returning to your last window, following the mouse between monitors, opening the notch in place of
-  Claude's own quick-entry box, naps, and starting with Windows.
+  Claude's own quick-entry box, naps, starting with Windows, and automatic updates.
 - **Shortcuts:** click one and press the keys you want.
 - **App:** choose which open app lives in the notch. Each app remembers its own size.
 
@@ -55,7 +55,9 @@ Quitting puts the app's window back where it was.
 
 ## Privacy
 
-Notchkin makes no network requests. It reads the clipboard only when you press Ctrl+Alt+Q, then restores
+Notchkin sends nothing about you anywhere. Once a day it asks GitHub for the address of its newest
+release, and when there is one it downloads it from this repository and restarts itself. Turn that off
+with **Update automatically** in Settings and it makes no network requests at all. It reads the clipboard only when you press Ctrl+Alt+Q, then restores
 it. Settings are stored in `%APPDATA%\Notchkin\settings.ini`.
 
 ## Develop

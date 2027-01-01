@@ -205,6 +205,19 @@ Check("and it hides again", !Shown(NOTCH))
 full.Destroy(), WinActivate(other.Hwnd), Sleep(1000)
 Check("returns after full screen", Shown(NOTCH))
 
+; A newer release is fetched and swapped in. The feed names a version and a local file,
+; so nothing goes online. It needs the menu, which Wine cannot read.
+if !DllCall("GetProcAddress", "Ptr", DllCall("GetModuleHandle", "Str", "ntdll", "Ptr"), "AStr", "wine_get_version", "Ptr") {
+    FileCopy(A_ScriptDir "\notchkin.ahk", A_ScriptDir "\fresh.ahk", true)
+    FileAppend("99.0`n" A_ScriptDir "\fresh.ahk", A_ScriptDir "\feed.txt")
+    MouseMove(mid, 12), Sleep(700), Click("Right"), Sleep(900)
+    ClickItem("Check for updates"), MouseMove(100, A_ScreenHeight - 60), Sleep(8000)
+    FileDelete(A_ScriptDir "\feed.txt")
+    Check("an update is installed and Notchkin restarts", Setting("lastUpdate") = "99.0" && Shown(NOTCH)
+        && !FileExist(A_ScriptDir "\notchkin.ahk.new"))
+    Sleep(5000)                                       ; let its "Updated" message pass
+}
+
 ; Starting another copy under a different name must replace the first one.
 Copies() {
     found := []
