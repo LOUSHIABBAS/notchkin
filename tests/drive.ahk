@@ -104,6 +104,25 @@ Send("^+{Space}"), Sleep(1500)
 Check("shortcut closes it", !Shown(STANDIN))
 Check("focus goes back to the previous app", WinActive(other.Hwnd))
 
+; The settings button works while the notch is still unfolding, instead of folding it back up.
+MouseMove(mid, 15), Sleep(1000), Click(), Sleep(450)
+MouseMove(mid + 230, 21, 0), Click(), Sleep(1800)
+Check("settings can be clicked straight after opening", !Shown(STANDIN) && Abs(NotchWidth() - 470) < 40)
+MouseMove(mid + 186, 28), Sleep(200), Click(), Sleep(1500)
+MouseMove(100, A_ScreenHeight - 60), Sleep(500)
+
+; Claude's small quick-entry box (its tray icon opens it) is swapped for the notch.
+QUICK := "Quick ahk_class Chrome_WidgetWin_1"
+Run('"' A_ScriptDir '\claude.exe" "' A_ScriptDir '\standin.ahk" Chrome_WidgetWin_1 Quick 300 0x202020 quick', , , &quickPid)
+WinWait(QUICK, , 5), Sleep(600)
+if Shown(QUICK)
+    WinActivate(QUICK)
+Sleep(2200)
+Check("Claude's quick entry opens the notch instead", AppAt(620, 440) && !Shown(QUICK) && FileExist(A_ScriptDir "\esc.txt"))
+ProcessClose(quickPid)
+WinActivate(other.Hwnd), Sleep(1800)
+Check("and the notch closes again afterwards", !Shown(STANDIN) && NotchWidth() < 250)
+
 field := other.Add("Edit", "x5 y5 w180", "hello from the test")
 WinActivate(other.Hwnd), field.Focus(), Sleep(200)
 A_Clipboard := "keep me"

@@ -26,7 +26,8 @@ global O := {
     showClock: Integer(Load("showClock", 1)),
     matchApp: Integer(Load("matchApp", 1)),      ; blend into the app's background colour
     clock24: Integer(Load("clock24", 0)),
-    naps: Integer(Load("naps", 1))               ; Pip falls asleep when ignored
+    naps: Integer(Load("naps", 1)),              ; Pip falls asleep when ignored
+    quickEntry: Integer(Load("quickEntry", 1))   ; Claude's own small pop-up opens the notch instead
 }
 
 ; The app that lives in the notch.
@@ -478,6 +479,14 @@ OnClick(wParam, lParam, msg, hwnd) {
         }
         return
     }
+    if (S.phase = "opening") {                   ; still unfolding: the header works already, and
+        switch HeaderButton(c) {                 ; a click anywhere else must not fold it back up
+            case "close": Close()
+            case "pin": TogglePin()
+            case "settings": OpenSettings()
+        }
+        return
+    }
     if (S.phase != "open") {
         Toggle()
         return
@@ -501,6 +510,10 @@ OnClick(wParam, lParam, msg, hwnd) {
 
 ; Checked live: S.hover can be a moment old when a click arrives.
 Over(c) => !S.hidden && Abs(c.x) < S.w / 2 && c.y >= 0 && c.y < S.h
+
+; The settings panel at its full size, with a little room around it. The panel changes
+; shape as it opens and between tabs, and a click there is never a click somewhere else.
+OverPanel(c) => Abs(c.x) < Max(S.w, PANEL) / 2 + EAR + 6 && c.y >= 0 && c.y < Max(S.h, PanelHeight()) + 8
 
 HeaderButton(c) {
     if !(Over(c) && c.y < HEADER)
@@ -644,7 +657,7 @@ Watch() {
     if (S.phase = "settings") {
         if S.slider
             GetKeyState("LButton", "P") ? S.slider.act.Call(c.x + S.w / 2) : (S.slider := 0)
-        else if (down && !S.wasDown && !S.hover && S.t - S.since > 0.4)    ; clicked somewhere else
+        else if (down && !S.wasDown && !OverPanel(c) && S.t - S.since > 0.4)   ; clicked somewhere else
             CloseSettings()
         S.wasDown := down
         return
@@ -694,6 +707,11 @@ Watch() {
         return
     S.slowAt := S.t + 0.15
     if (S.t > S.messageUntil && !S.tips.Length && WinActive(AppWindows())) {                      ; opened from the taskbar: pull it in
+        if (O.quickEntry && IsQuickEntry(WinExist("A"))) {
+            Send("{Esc}")                        ; its own way of closing
+            Open()
+            return
+        }
         main := FindApp()
         if (main && WinActive(main)) {
             if (main != S.id)
@@ -703,6 +721,19 @@ Watch() {
         }
     }
     S.full := ShouldHide()
+}
+
+; Claude's tray icon opens a small floating box of its own. Tell it apart from the main
+; window: it floats above everything or stays off the taskbar, and it is small.
+IsQuickEntry(id) {
+    try {
+        if (!id || id = S.id || App.exe != CLAUDE_APP.exe || !Visible(id) || !(WinGetExStyle(id) & 0x88))
+            return false
+        M := Area()
+        WinGetPos(, , &w, &h, id)
+        return h < M.h * 0.45 && w < M.w * 0.7
+    }
+    return false
 }
 
 ; Hold a dragged file over the notch and the app opens so you can drop it in.
@@ -953,8 +984,10 @@ Draw() {
 
     ; Window for the app, uncovered as cover goes from 1 to 0
     if (S.shown && S.cover < 1) {
-        hw := S.cw / DPI, hh := S.ch / DPI
-        hole := RoundRect(x + (S.w - hw) / 2, HEADER, hw, hh, 10)
+        ; Cut on whole screen pixels, one inside the app's own edge all round. Cut exactly on
+        ; the edge, rounding can leave a hairline where the desktop shows through.
+        left := Round(Middle(S.w) - pw / 2)
+        hole := RoundRect((AppX(S.cw) - left + 1) / DPI, (Px(HEADER) + 1) / DPI, (S.cw - 2) / DPI, (S.ch - 2) / DPI, 10)
         Gp("SetCompositingMode", "Ptr", gfx, "Int", 1)
         FillPath(hole, Alpha(body, S.cover))
         Gp("SetCompositingMode", "Ptr", gfx, "Int", 0)
@@ -983,6 +1016,9 @@ Draw() {
         Line(x + S.w / 2 - wide, S.h - FOOT / 2, x + S.w / 2 + wide, S.h - FOOT / 2, 4, Alpha(edge ? O.colour : ink, S.aOpen * (edge ? 1 : 0.28)))
         if S.sizing
             Text(Round(S.cw / BASE) " × " Round(S.ch / BASE), x + S.w / 2 - 80, 0, 160, HEADER, 13, Alpha(ink, 0.9), 1)
+        else if (over := HeaderButton(Cursor()))     ; say what the button under the mouse does
+            Text(over = "close" ? "Close" : over = "settings" ? "Settings" : S.pinned ? "Let it close" : "Keep open"
+                , x + S.w - 260, 0, 150, HEADER, 11, Alpha(ink, S.aOpen * 0.6), 2)
     }
     if (S.aSet > 0.02)
         DrawSettings(x, S.aSet)
@@ -1058,7 +1094,7 @@ DrawButtons(right, a, rgb) {
 ; Drawn fresh every frame. Each control adds itself to U.hits. The finished list becomes
 ; S.hits in one step, because a click can arrive halfway through a frame.
 
-PanelRows() => S.tab = 1 ? 9 : S.tab = 2 ? 11 : S.tab = 3 ? 3 : Min(Max(S.apps.Length, 1), 9)
+PanelRows() => S.tab = 1 ? 9 : S.tab = 2 ? 12 : S.tab = 3 ? 3 : Min(Max(S.apps.Length, 1), 9)
 PanelHeight() => 104 + PanelRows() * ROW + 38
 
 DrawSettings(x, a) {
@@ -1091,6 +1127,7 @@ DrawSettings(x, a) {
             UiToggle("Close when I click away", "autoClose")
             UiToggle("Go back to my last window on close", "returnFocus")
             UiToggle("Follow my mouse between monitors", "followMouse")
+            UiToggle("Open here instead of Claude's quick entry", "quickEntry")
             UiToggle("Pip naps when it's quiet", "naps")
             UiToggle("Start with Windows", "startup")
         case 3:
