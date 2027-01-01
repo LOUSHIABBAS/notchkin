@@ -718,8 +718,9 @@ InstallUpdate() {
         Save("lastUpdate", u.version)
         Run(A_IsCompiled ? '"' here '"' : '"' A_AhkPath '" "' here '"')
         ExitApp()
-    } catch {
+    } catch as problem {
         try FileDelete(fresh)
+        Save("updateProblem", problem.Message " (line " problem.Line ")")   ; for bug reports
         S.update := 0                            ; try again at the next check
         Say("Couldn't update. Get it from GitHub", 5)
     }
