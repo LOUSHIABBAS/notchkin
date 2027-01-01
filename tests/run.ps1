@@ -8,6 +8,7 @@ Copy-Item "$PSScriptRoot\*.ahk", "$PSScriptRoot\..\notchkin.ahk" $work
 Copy-Item $Ahk "$work\notes.exe"
 Copy-Item $Ahk "$work\claude.exe"          # the stand-in must look like claude.exe
 $env:NOTCHKIN_DIR = $work
+$env:NOTCHKIN_UPDATE_FEED = "$work\feed.txt"      # keeps the tests offline; drive.ahk fills it in
 Set-Content "$work\settings.ini" "[Notchkin]`r`nwelcomed=1`r`nclaude.exe width=700`r`nclaude.exe height=500"
 
 $check = Start-Process $Ahk "/ErrorStdOut /validate `"$work\notchkin.ahk`"" -Wait -PassThru
