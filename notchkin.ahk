@@ -641,6 +641,7 @@ CheckForUpdate(manual := false) {
     feed := EnvGet("NOTCHKIN_UPDATE_FEED")       ; the tests name a version and a local file here
     if feed {
         lines := FileExist(feed) ? StrSplit(FileRead(feed), "`n", "`r") : [""]
+        Save("updateStage", "read [" lines[1] "] of " lines.Length " exists [" FileExist(feed) "] mine [" VERSION "] cmp " (lines[1] = "" ? "-" : VerCompare(lines[1], VERSION)))
         FoundRelease(lines[1], lines.Length > 1 ? lines[2] : "")
         return
     }
