@@ -637,11 +637,11 @@ CheckForUpdate(manual := false) {
     if (S.req || S.update)                       ; already asking, or already installing
         return
     S.manual := manual
-    Save("updateStage", "check")
+    Trace("check")
     feed := EnvGet("NOTCHKIN_UPDATE_FEED")       ; the tests name a version and a local file here
     if feed {
         lines := FileExist(feed) ? StrSplit(FileRead(feed), "`n", "`r") : [""]
-        Save("updateStage", "read [" lines[1] "] of " lines.Length " exists [" FileExist(feed) "] mine [" VERSION "] cmp " (lines[1] = "" ? "-" : VerCompare(lines[1], VERSION)))
+        Trace("read [" lines[1] "] of " lines.Length " exists [" FileExist(feed) "] mine [" VERSION "] cmp " (lines[1] = "" ? "-" : VerCompare(lines[1], VERSION)))
         FoundRelease(lines[1], lines.Length > 1 ? lines[2] : "")
         return
     }
@@ -676,7 +676,12 @@ PollUpdate() {
     FoundRelease(version)
 }
 
+Trace(text) {
+    try FileAppend(A_TickCount " " ProcessExist() " " text "`n", EnvGet("NOTCHKIN_DIR") "\trace.txt")
+}
+
 FoundRelease(version, source := "") {
+    Trace("in found [" version "] manual " S.manual)
     manual := S.manual
     S.manual := false
     if (version = "" || VerCompare(version, VERSION) <= 0) {
@@ -684,24 +689,25 @@ FoundRelease(version, source := "") {
             Say(version = "" ? "Couldn't check for updates" : "You have the newest Notchkin", 3)
         return
     }
-    Save("updateStage", "found " version " phase " S.phase)
+    Trace("found " version " phase " S.phase)
     S.update := {version: version, source: source || RELEASES "/download/" (A_IsCompiled ? "Notchkin.exe" : "notchkin.ahk")}
     SetTimer(UpdateWhenIdle, 1000)
 }
 
 ; Never in the middle of something: wait until the notch is closed and the mouse is elsewhere.
 UpdateWhenIdle() {
+    Trace("idle? " S.phase " hover " S.hover " tips " S.tips.Length " t " S.t " until " S.messageUntil)
     if (S.phase != "pill" || S.hover || S.tips.Length || S.t < S.messageUntil)
         return
     SetTimer(UpdateWhenIdle, 0)
-    Save("updateStage", "idle")
+    Trace("idle")
     Say("Updating to Notchkin " S.update.version "...", 8)
     SetTimer(InstallUpdate, -500)                ; after the message has been drawn
 }
 
 ; Windows lets a running program be renamed but not overwritten, so the old file steps aside.
 InstallUpdate() {
-    Save("updateStage", "install")
+    Trace("install")
     u := S.update, here := A_ScriptFullPath, fresh := here ".new", aside := here ".old"
     try {
         if FileExist(u.source)

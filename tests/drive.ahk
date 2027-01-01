@@ -215,6 +215,7 @@ if !DllCall("GetProcAddress", "Ptr", DllCall("GetModuleHandle", "Str", "ntdll", 
     FileDelete(A_ScriptDir "\feed.txt")
     if (Setting("lastUpdate") != "99.0")
         Log("       update: feed " EnvGet("NOTCHKIN_UPDATE_FEED") " | last [" Setting("lastUpdate") "] | problem [" Setting("updateProblem") "] clicked [" clicked "] stage [" Setting("updateStage") "]")
+    try Log(FileRead(A_ScriptDir "\trace.txt"))
     Check("an update is installed and Notchkin restarts", Setting("lastUpdate") = "99.0" && Shown(NOTCH)
         && !FileExist(A_ScriptDir "\notchkin.ahk.new"))
     Sleep(5000)                                       ; let its "Updated" message pass
