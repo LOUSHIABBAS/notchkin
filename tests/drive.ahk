@@ -211,11 +211,10 @@ if !DllCall("GetProcAddress", "Ptr", DllCall("GetModuleHandle", "Str", "ntdll", 
     FileCopy(A_ScriptDir "\notchkin.ahk", A_ScriptDir "\fresh.ahk", true)
     FileAppend("99.0`n" A_ScriptDir "\fresh.ahk", A_ScriptDir "\feed.txt")
     MouseMove(mid, 12), Sleep(700), Click("Right"), Sleep(900)
-    clicked := ClickItem("Check for updates"), MouseMove(100, A_ScreenHeight - 60), Sleep(8000)
+    ClickItem("Check for updates"), MouseMove(100, A_ScreenHeight - 60), Sleep(8000)
     FileDelete(A_ScriptDir "\feed.txt")
     if (Setting("lastUpdate") != "99.0")
-        Log("       update: feed " EnvGet("NOTCHKIN_UPDATE_FEED") " | last [" Setting("lastUpdate") "] | problem [" Setting("updateProblem") "] clicked [" clicked "] stage [" Setting("updateStage") "]")
-    try Log(FileRead(A_ScriptDir "\trace.txt"))
+        Log("       update: feed " EnvGet("NOTCHKIN_UPDATE_FEED") " | last [" Setting("lastUpdate") "] | problem [" Setting("updateProblem") "]")
     Check("an update is installed and Notchkin restarts", Setting("lastUpdate") = "99.0" && Shown(NOTCH)
         && !FileExist(A_ScriptDir "\notchkin.ahk.new"))
     Sleep(5000)                                       ; let its "Updated" message pass

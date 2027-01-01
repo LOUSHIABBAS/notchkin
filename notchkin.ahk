@@ -637,11 +637,9 @@ CheckForUpdate(manual := false) {
     if (S.req || S.update)                       ; already asking, or already installing
         return
     S.manual := manual
-    Trace("check")
     feed := EnvGet("NOTCHKIN_UPDATE_FEED")       ; the tests name a version and a local file here
     if feed {
         lines := FileExist(feed) ? StrSplit(FileRead(feed), "`n", "`r") : [""]
-        Trace("read [" lines[1] "] of " lines.Length " exists [" FileExist(feed) "] mine [" VERSION "] cmp " (lines[1] = "" ? "-" : VerCompare(lines[1], VERSION)))
         FoundRelease(lines[1], lines.Length > 1 ? lines[2] : "")
         return
     }
@@ -660,11 +658,11 @@ CheckForUpdate(manual := false) {
 
 ; The request runs in the background so the notch never freezes on a slow connection.
 PollUpdate() {
-    version := "", done := true
+    newest := "", done := true
     try {
         if S.req.WaitForResponse(0) {
             if RegExMatch(S.req.Option[1], "/tag/v?(\d+(\.\d+)*)$", &m)
-                version := m[1]
+                newest := m[1]
         } else {
             done := A_TickCount - S.reqAt > 15000
         }
@@ -673,41 +671,32 @@ PollUpdate() {
         return
     SetTimer(PollUpdate, 0)
     S.req := 0
-    FoundRelease(version)
+    FoundRelease(newest)
 }
 
-Trace(text) {
-    try FileAppend(A_TickCount " " ProcessExist() " " text "`n", EnvGet("NOTCHKIN_DIR") "\trace.txt")
-}
-
-FoundRelease(version, source := "") {
-    Trace("in found [" version "] manual " S.manual)
+FoundRelease(newest, source := "") {
     manual := S.manual
     S.manual := false
-    if (version = "" || VerCompare(version, VERSION) <= 0) {
+    if (newest = "" || VerCompare(newest, VERSION) <= 0) {
         if manual
-            Say(version = "" ? "Couldn't check for updates" : "You have the newest Notchkin", 3)
+            Say(newest = "" ? "Couldn't check for updates" : "You have the newest Notchkin", 3)
         return
     }
-    Trace("found " version " phase " S.phase)
-    S.update := {version: version, source: source || RELEASES "/download/" (A_IsCompiled ? "Notchkin.exe" : "notchkin.ahk")}
+    S.update := {version: newest, source: source || RELEASES "/download/" (A_IsCompiled ? "Notchkin.exe" : "notchkin.ahk")}
     SetTimer(UpdateWhenIdle, 1000)
 }
 
 ; Never in the middle of something: wait until the notch is closed and the mouse is elsewhere.
 UpdateWhenIdle() {
-    Trace("idle? " S.phase " hover " S.hover " tips " S.tips.Length " t " S.t " until " S.messageUntil)
     if (S.phase != "pill" || S.hover || S.tips.Length || S.t < S.messageUntil)
         return
     SetTimer(UpdateWhenIdle, 0)
-    Trace("idle")
     Say("Updating to Notchkin " S.update.version "...", 8)
     SetTimer(InstallUpdate, -500)                ; after the message has been drawn
 }
 
 ; Windows lets a running program be renamed but not overwritten, so the old file steps aside.
 InstallUpdate() {
-    Trace("install")
     u := S.update, here := A_ScriptFullPath, fresh := here ".new", aside := here ".old"
     try {
         if FileExist(u.source)
