@@ -56,11 +56,30 @@ jobs:
           Start-Sleep 8
           if (Get-Process Notchkin -ErrorAction Ignore) { throw "still running after uninstall" }
           if ((Test-Path $exe) -or (Test-Path $icon) -or (Test-Path $key)) { throw "uninstall left something behind" }
+      # The Microsoft Store package, with stand-in identity values. Registering it gives the
+      # exe a real package identity, so this proves it does not try to install itself.
+      - name: Build and start the Store package
+        if: ${{ !cancelled() }}
+        run: |
+          store\package.ps1 -Exe Notchkin.exe -Out Notchkin.msix
+          reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 1 /f
+          Add-AppxPackage -Register "$pwd\store\layout\AppxManifest.xml"
+          $package = Get-AppxPackage Notchkin.Test
+          Start-Process "shell:AppsFolder\$($package.PackageFamilyName)!Notchkin"
+          $check = Start-Process tools\AutoHotkey64.exe "/ErrorStdOut tests\store-check.ahk" -PassThru -Wait
+          Get-Process Notchkin -ErrorAction Ignore | Stop-Process -Force
+          Remove-AppxPackage $package
+          if ($check.ExitCode) { throw "the Store package did not start cleanly (code $($check.ExitCode))" }
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: Notchkin
           path: Notchkin.exe
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: Notchkin-store-test-package
+          path: Notchkin.msix
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         run: |

@@ -1,0 +1,5 @@
+Notchkin is MIT licensed (see LICENSE). Its source: https://github.com/LOUSHIABBAS/notchkin
+
+Notchkin.exe is built with AutoHotkey 2.0.19, which is licensed under the GNU General
+Public License version 2. Source: https://github.com/AutoHotkey/AutoHotkey/tree/v2.0.19
+Licence text: https://github.com/AutoHotkey/AutoHotkey/blob/v2.0.19/license.txt
